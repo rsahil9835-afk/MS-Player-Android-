@@ -139,7 +139,7 @@ function eq(){
  if(!ctx){
   try{ctx=new AudioContext();let n=ctx.createMediaElementSource(au);
    bands=[60,230,910,3600,14000].map((f,i)=>{const b=ctx.createBiquadFilter();b.type=i===0?'lowshelf':i===4?'highshelf':'peaking';b.frequency.value=Math.min(f,ctx.sampleRate/2-100);n.connect(b);return n=b});
-   gain=ctx.createGain();gain.gain.value=vol;au.volume=1;n.connect(gain).connect(ctx.destination);
+   const lim=ctx.createDynamicsCompressor();lim.threshold.value=-1.5;lim.knee.value=12;lim.ratio.value=12;lim.attack.value=0.003;lim.release.value=0.12;gain=ctx.createGain();gain.gain.value=Math.min(0.95,vol);au.volume=1;n.connect(lim).connect(gain).connect(ctx.destination);
   }catch{return toast('Equalizer isn’t supported here')}
  }
  ctx.resume();applyEqState();

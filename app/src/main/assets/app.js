@@ -75,7 +75,7 @@ try{const r=indexedDB.open('msplayer',1);r.onupgradeneeded=()=>r.result.createOb
 $('#file').onchange=async e=>{let n=0;for(const f of e.target.files){const u=URL.createObjectURL(f),dur=await new Promise(res=>{const a=new Audio(u);a.onloadedmetadata=()=>res(a.duration);a.onerror=()=>res(null)});URL.revokeObjectURL(u);if(dur===null){toast('Can’t play '+f.name);continue}
 const p=f.name.replace(/\.\w+$/,'').split(' - '),s={id:'u'+Date.now()+Math.random(),title:p.pop(),artist:p.join(' - ')||'Unknown artist',album:'Imported',dur,blob:f,added:Date.now()};S.push(s);n++;
 try{store('readwrite').put(s).onerror=()=>toast('Not saved: storage is full')}catch{toast('Added for this visit only')}}e.target.value='';if(n)toast(`Added ${n} song${n>1?'s':''}`);render()};
-function play(id,list){const s=song(id);if(!s)return;if(list)queue=list;if(!queue.includes(id))queue.push(id);cur=id;URL.revokeObjectURL(au.src);au.src=s.uri||URL.createObjectURL(s.blob);au.play().catch(()=>toast('Tap play to start'));
+function play(id,list){const s=song(id);if(!s)return;if(list)queue=list;if(!queue.includes(id))queue.push(id);cur=id;URL.revokeObjectURL(au.src);au.src=s.streamUrl||s.uri||(s.blob?URL.createObjectURL(s.blob):'');if(!au.src){toast('Audio source unavailable');return}au.play().catch(()=>toast('Tap play to start'));
 recent=[id,...recent.filter(x=>x!==id)].slice(0,10);save('rec',recent);plays[id]=(plays[id]||0)+1;save('plays',plays);
 if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist,album:s.album});render();drawNow();refreshArtwork();if(page==='Now Playing')loadLyrics(cur)}
 function step(d,auto){if(!cur)return play(S[0].id,S.map(s=>s.id));if(d<0&&au.currentTime>3)return au.currentTime=0;let i=queue.indexOf(cur)+d;
@@ -139,7 +139,7 @@ function eq(){
  if(!ctx){
   try{ctx=new AudioContext();let n=ctx.createMediaElementSource(au);
    bands=[60,230,910,3600,14000].map((f,i)=>{const b=ctx.createBiquadFilter();b.type=i===0?'lowshelf':i===4?'highshelf':'peaking';b.frequency.value=Math.min(f,ctx.sampleRate/2-100);n.connect(b);return n=b});
-   gain=ctx.createGain();gain.gain.value=vol;au.volume=1;n.connect(gain).connect(ctx.destination);
+   const lim=ctx.createDynamicsCompressor();lim.threshold.value=-1.5;lim.knee.value=12;lim.ratio.value=12;lim.attack.value=0.003;lim.release.value=0.12;gain=ctx.createGain();gain.gain.value=Math.min(0.95,vol);au.volume=1;n.connect(lim).connect(gain).connect(ctx.destination);
   }catch{return toast('Equalizer isn’t supported here')}
  }
  ctx.resume();applyEqState();
@@ -147,8 +147,6 @@ function eq(){
  const controls=()=>labels.map((name,i)=>`<label class="eq-band"><span>${name}</span><b id="eqv${i}">${eqState.gains[i]} dB</b><input type="range" data-b="${i}" min="-12" max="12" step="1" value="${eqState.gains[i]}" ${eqState.mode==='default'?'disabled':''}></label>`).join('');
  sheet(`<div class="eq-panel"><span class="eyebrow">SOUND CONTROL</span><h2>Equalizer</h2><div class="eq-modes">${btn('eqMode','Default','default','btn'+(eqState.mode==='default'?' on':''))}${btn('eqMode','Custom','custom','btn'+(eqState.mode==='custom'?' on':''))}</div><p class="muted">Default keeps natural, flat sound. Custom lets you tune each band and bass.</p><div id="eq-controls">${controls()}</div><label class="eq-band bass-band"><span>Bass Boost</span><b id="bass-value">${eqState.bass} dB</b><input id="bass-boost" type="range" min="0" max="12" step="1" value="${eqState.bass}" ${eqState.mode==='default'?'disabled':''}></label><div class="eq-note">Default mode: flat EQ · Bass Boost off</div></div>`);
 }
-const acts={go:v=>{page=v;filter=null;q='';render(1)},search:()=>{acts.go('Library');setTimeout(()=>$('#q')?.focus(),0)},tab:v=>{tab=v;render()},import:()=>$('#file').click(),
-song:v=>{play(v,(page==='Library'||filter?[...document.querySelectorAll('#body [data-a=song]')].map(b=>b.dataset.v):S.map(s=>s.id)));acts.open()},open:()=>{page='Now Playing';
 window.onDeviceMusicScan=function(){
   if(!window.AndroidMusic)return;
   try{
@@ -164,6 +162,9 @@ window.onDeviceMusicScan=function(){
     if(added)toast('Found '+added+' device songs');
   }catch(e){toast('Device music scan failed')}
 };
+const acts={go:v=>{page=v;filter=null;q='';render(1)},search:()=>{acts.go('Library');setTimeout(()=>$('#q')?.focus(),0)},tab:v=>{tab=v;render()},import:()=>$('#file').click(),
+song:v=>{play(v,(page==='Library'||filter?[...document.querySelectorAll('#body [data-a=song]')].map(b=>b.dataset.v):S.map(s=>s.id)));acts.open()},open:()=>{page='Now Playing';
+
 render(1);if(cur)loadLyrics(cur)},close:()=>{page='Home';render(1)},
 toggle,next:()=>step(1),prev:()=>step(-1),shuffle:()=>{shuffle=!shuffle;drawNow()},repeat:()=>{repeat=(repeat+1)%3;toast(['Repeat off','Repeat all','Repeat one'][repeat]);drawNow()},
 fav:v=>{fav=fav.includes(v)?fav.filter(x=>x!==v):[...fav,v];save('fav',fav);render();drawNow();refreshArtwork();if(page==='Now Playing')loadLyrics(cur)},

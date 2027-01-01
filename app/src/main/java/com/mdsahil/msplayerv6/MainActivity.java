@@ -110,10 +110,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null &&
-            Build.VERSION.SDK_INT >= 23 &&
-            checkAudioPermission()) {
-            scanAndNotify();
+        if (webView != null && Build.VERSION.SDK_INT >= 23) {
+            if (checkAudioPermission()) {
+                scanAndNotify();
+            } else {
+                requestAudioPermission();
+            }
         }
     }
 
