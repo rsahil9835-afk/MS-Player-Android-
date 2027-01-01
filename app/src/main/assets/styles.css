@@ -681,3 +681,78 @@ body.theme-midnight .dock-btn.on, body.theme-gold .dock-btn.on {
   font-size: 12px; font-weight: 700; display: none; white-space: nowrap;
 }
 .toast.show { display: block; animation: fadeIn 0.2s ease; }
+
+
+/* ===== V8.2 Online Streaming, Downloads & 5-Tab Capsule Dock ===== */
+#app { padding-bottom: 168px; }
+#dock { grid-template-columns: repeat(5, 1fr); padding: 5px 4px; gap: 2px; }
+.dock-btn { font-size: 10px; gap: 2px; border-radius: 22px; white-space: nowrap; }
+.dock-btn span { font-size: 15px; }
+
+.seg-tabs.seg-5 { grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 4px; }
+.seg-tabs.seg-5 .seg-btn { font-size: 11px; padding: 8px 2px; white-space: nowrap; }
+.seg-tabs.seg-2 { grid-template-columns: repeat(2, 1fr); }
+
+.genre-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
+.genre-row::-webkit-scrollbar { display: none; }
+
+.status-banner {
+  border-radius: 18px; padding: 10px 14px; font-size: 12px; font-weight: 700;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 12px;
+}
+.status-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #22c55e; }
+.status-dot.off { background: #ef4444; }
+.status-dot.load { background: var(--primary); animation: pulseDot 0.9s infinite alternate; }
+@keyframes pulseDot { from { opacity: 0.4; } to { opacity: 1; } }
+
+.badge-mini {
+  display: inline-block; padding: 2px 7px; border-radius: 999px;
+  font-size: 9px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  vertical-align: middle; margin-left: 5px;
+  background: rgba(var(--primary-rgb), 0.16); color: var(--primary);
+  border: 1px solid rgba(var(--primary-rgb), 0.30);
+}
+.badge-mini.saved { background: rgba(34, 197, 94, 0.16); color: #15803d; border-color: rgba(34, 197, 94, 0.35); }
+body.theme-midnight .badge-mini.saved, body.theme-gold .badge-mini.saved { color: #86efac; }
+.badge-mini.stream { background: rgba(var(--secondary-rgb), 0.18); color: var(--ink); border-color: rgba(var(--secondary-rgb), 0.36); }
+
+.dl-btn {
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.52);
+  background: rgba(var(--glass-rgb), 0.32); color: var(--ink);
+  font-size: 13px; font-weight: 800; cursor: pointer; display: grid; place-items: center; flex: none;
+}
+.dl-btn.saved { background: rgba(34, 197, 94, 0.22); color: #15803d; border-color: rgba(34, 197, 94, 0.5); }
+body.theme-midnight .dl-btn.saved, body.theme-gold .dl-btn.saved { color: #86efac; }
+.dl-btn.busy { background: rgba(var(--primary-rgb), 0.26); color: var(--primary); font-size: 9px; }
+.dl-btn.locked { opacity: 0.55; font-size: 12px; }
+
+.buf-line {
+  width: 100%; height: 4px; border-radius: 999px;
+  background: rgba(var(--glass-rgb), 0.26); overflow: hidden; margin-top: 6px;
+}
+.buf-fill {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: rgba(var(--secondary-rgb), 0.65); transition: width 0.25s ease;
+}
+
+.quick-pills.qp-5 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.quick-pills.qp-5 .qp-btn { font-size: 10px; padding: 10px 2px; }
+
+.form-input {
+  width: 100%; padding: 11px 14px; border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, var(--line-a));
+  background: rgba(var(--glass-rgb), calc(var(--glass-a) + 0.14));
+  color: var(--ink); font-family: inherit; font-size: 13px; outline: none; margin-bottom: 8px;
+}
+.form-input::placeholder { color: var(--muted); }
+
+.dl-prog-wrap { margin-top: 4px; height: 4px; border-radius: 999px; background: rgba(var(--glass-rgb), 0.30); overflow: hidden; }
+.dl-prog-bar { height: 100%; background: linear-gradient(90deg, var(--primary), var(--secondary)); border-radius: 999px; transition: width 0.2s ease; }
+
+.live-pill {
+  display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 10px;
+  font-weight: 800; letter-spacing: 0.08em; background: rgba(239, 68, 68, 0.22);
+  color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.45);
+}
+body.theme-midnight .live-pill, body.theme-gold .live-pill { color: #fca5a5; }
