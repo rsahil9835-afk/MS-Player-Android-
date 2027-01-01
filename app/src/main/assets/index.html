@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-  <title>MS Player V8.1</title>
+  <title>MS Player V8.2</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body class="theme-pearl font-modern">
@@ -23,7 +23,7 @@
         <img src="./profile.jpg" alt="MS" onerror="this.style.visibility='hidden'">
       </div>
       <div class="splash-title">MS Player</div>
-      <div class="splash-sub">Liquid Glass V8.1</div>
+      <div class="splash-sub">Liquid Glass V8.2 · Online</div>
       <div class="splash-ig glass">
         <img src="./profile.jpg" alt="IG" onerror="this.style.display='none'">
         <span>@_md__sahil_i</span>
@@ -36,7 +36,7 @@
   <div id="toast" class="toast glass"></div>
 
   <div id="app">
-    <!-- ===== VIEW 1: LIBRARY ===== -->
+    <!-- ===== VIEW 1: LIBRARY (Local + Saved Offline Downloads) ===== -->
     <section id="viewLib" class="view active">
       <div class="topbar">
         <div>
@@ -57,21 +57,22 @@
 
       <div class="hero hero-iris">
         <div class="hero-kicker" id="heroKicker">Liquid Glass Sound</div>
-        <div class="hero-title" id="heroTitle">Ready for Studio Audio</div>
-        <div class="hero-desc" id="heroDesc">Offline native playback, real 5-band Equalizer aur smooth neon glass UI.</div>
+        <div class="hero-title" id="heroTitle">Stream Online &amp; Save Offline</div>
+        <div class="hero-desc" id="heroDesc">Local songs, free open online music (Audius), cloud MP3 links aur hardware EQ.</div>
         <div class="hero-actions">
           <button class="btn-pill btn-primary" id="heroBtnPlay">Shuffle Play</button>
-          <button class="btn-pill btn-secondary" id="heroBtnEq">Pro Equalizer</button>
+          <button class="btn-pill btn-secondary" id="heroBtnOnline">Explore Online</button>
         </div>
       </div>
 
       <div class="search-wrap glass">
-        <input id="searchInput" type="text" placeholder="Search songs, artists, albums...">
+        <input id="searchInput" type="text" placeholder="Search offline &amp; saved songs...">
         <button id="searchClear" class="search-btn" title="Search">&#8981;</button>
       </div>
 
-      <div class="seg-tabs glass" id="segTabs">
+      <div class="seg-tabs seg-5 glass" id="segTabs">
         <button class="seg-btn on" data-sub="all">Songs</button>
+        <button class="seg-btn" data-sub="downloads">Saved</button>
         <button class="seg-btn" data-sub="fav">Favs</button>
         <button class="seg-btn" data-sub="recent">Recent</button>
         <button class="seg-btn" data-sub="playlists">Lists</button>
@@ -91,11 +92,79 @@
       <div id="songList"></div>
     </section>
 
-    <!-- ===== VIEW 2: NOW PLAYING ===== -->
+    <!-- ===== VIEW 2: ONLINE (Free Streaming + Offline Downloads + Cloud MP3/Radio) ===== -->
+    <section id="viewOnline" class="view">
+      <div class="topbar">
+        <div>
+          <div class="brand-title">Online</div>
+          <div class="brand-meta">Free Streaming &amp; Downloads</div>
+        </div>
+        <button class="btn-pill btn-glass" id="btnRefreshOnline" style="padding:7px 14px;font-size:12px">Refresh</button>
+      </div>
+
+      <div class="status-banner glass" id="onlineStatus">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <span class="status-dot" id="onlineDot"></span>
+          <span id="onlineStatusText" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Audius Open Catalog ready</span>
+        </div>
+        <span class="badge-mini saved" id="savedBadgeCount">0 saved</span>
+      </div>
+
+      <div class="seg-tabs seg-2 glass" id="onlineSegTabs">
+        <button class="seg-btn on" data-osub="discover">Trending &amp; Search</button>
+        <button class="seg-btn" data-osub="cloud">Cloud MP3 &amp; Radio</button>
+      </div>
+
+      <!-- Sub-panel: Discover / Search (Audius Open Catalog) -->
+      <div id="onlineDiscoverPane">
+        <div class="search-wrap glass">
+          <input id="onlineSearchInput" type="text" placeholder="Search free online songs &amp; artists...">
+          <button id="onlineSearchBtn" class="search-btn" title="Search">&#8981;</button>
+        </div>
+
+        <div class="genre-row" id="genreRow"></div>
+        <div class="toolbar-row">
+          <small id="onlineListLabel" style="color:var(--muted);font-weight:700">Trending Now</small>
+          <small style="color:var(--muted);font-size:11px">Save = Offline (if allowed)</small>
+        </div>
+        <div id="onlineList"></div>
+      </div>
+
+      <!-- Sub-panel: Cloud MP3 Links / Live Radio / JSON Playlist -->
+      <div id="onlineCloudPane" style="display:none">
+        <div class="card glass">
+          <div class="card-head">
+            <span class="card-title">Add Direct MP3 / Live Radio</span>
+          </div>
+          <input id="cloudTitle" class="form-input" placeholder="Song or Radio name">
+          <input id="cloudArtist" class="form-input" placeholder="Artist / Station (optional)">
+          <input id="cloudUrl" class="form-input" placeholder="https://example.com/song.mp3 or radio URL">
+          <div style="display:flex;gap:8px">
+            <button class="btn-pill btn-primary" id="btnAddCloudTrack" style="flex:1">Add &amp; Save Link</button>
+            <button class="btn-pill btn-secondary" id="btnImportJsonToggle" style="padding:11px 14px">JSON List</button>
+          </div>
+        </div>
+
+        <div class="card glass" id="jsonImportCard" style="display:none">
+          <div class="card-head"><span class="card-title">Import Cloud JSON Playlist URL</span></div>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:8px">Apne GitHub/Server par hosted <code>songs.json</code> link paste karein (fields: title, artist, url, artwork, duration).</p>
+          <input id="jsonUrlInput" class="form-input" placeholder="https://example.com/songs.json">
+          <button class="btn-pill btn-primary" id="btnLoadJsonUrl" style="width:100%">Load Playlist</button>
+        </div>
+
+        <div class="toolbar-row">
+          <small style="color:var(--muted);font-weight:700">My Online Links &amp; Radio</small>
+          <button class="preset-pill" id="btnClearCloud" style="padding:5px 10px;font-size:11px">Clear All</button>
+        </div>
+        <div id="cloudList"></div>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 3: NOW PLAYING ===== -->
     <section id="viewNow" class="view">
       <div class="np-head">
-        <button class="icon-btn glass" onclick="switchTab('lib')">&#8249;</button>
-        <span class="np-badge glass">Now Playing</span>
+        <button class="icon-btn glass" id="npBackBtn">&#8249;</button>
+        <span class="np-badge glass" id="npBadge">Now Playing</span>
         <button class="icon-btn glass" id="npFav">&#9825;</button>
       </div>
 
@@ -110,11 +179,12 @@
 
       <div class="np-info">
         <div id="npTitle">No Track Selected</div>
-        <div id="npArtist">Choose a song from Library</div>
+        <div id="npArtist">Choose a local or online song</div>
         <div id="npMeta" class="glass">LOCAL · HI-FI</div>
       </div>
 
       <input type="range" id="seekBar" min="0" max="100" value="0">
+      <div class="buf-line" id="bufLine" style="display:none"><div class="buf-fill" id="bufFill"></div></div>
       <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
 
       <div class="controls">
@@ -125,20 +195,21 @@
         <button class="ctrl-btn" id="btnRepeat" title="Repeat">&#8635;</button>
       </div>
 
-      <div class="quick-pills">
+      <div class="quick-pills qp-5">
         <button class="qp-btn glass" id="btnSpeed">1.0x</button>
         <button class="qp-btn glass" id="btnSleep">Sleep</button>
+        <button class="qp-btn glass" id="btnNpDownload">Save</button>
         <button class="qp-btn glass" id="btnAddPl">+ List</button>
         <button class="qp-btn glass" id="btnGoEq">EQ</button>
       </div>
     </section>
 
-    <!-- ===== VIEW 3: EQUALIZER ===== -->
+    <!-- ===== VIEW 4: EQUALIZER ===== -->
     <section id="viewEq" class="view">
       <div class="topbar">
         <div>
           <div class="brand-title">Equalizer</div>
-          <div class="brand-meta">Hardware Audio FX Studio</div>
+          <div class="brand-meta">Hardware Audio FX (Online + Offline)</div>
         </div>
         <button class="btn-pill btn-primary" id="eqToggle">ON</button>
       </div>
@@ -164,12 +235,12 @@
       <button class="btn-pill btn-secondary" id="eqReset" style="width:100%">Reset Flat Studio</button>
     </section>
 
-    <!-- ===== VIEW 4: STUDIO / CUSTOMIZE ===== -->
+    <!-- ===== VIEW 5: STUDIO / CUSTOMIZE ===== -->
     <section id="viewStudio" class="view">
       <div class="topbar">
         <div>
           <div class="brand-title">Studio</div>
-          <div class="brand-meta">Theme, Glass &amp; Creator</div>
+          <div class="brand-meta">Theme, Glass, Storage &amp; Creator</div>
         </div>
       </div>
 
@@ -179,9 +250,21 @@
           <img class="av-sketch" src="./sketch_icon.png" alt="Sketch" onerror="this.style.display='none'">
         </div>
         <div style="flex:1;min-width:0">
-          <div class="card-title">MS Player V8.1</div>
-          <div style="font-size:12px;opacity:0.84;margin:3px 0 10px">@_md__sahil_i · Liquid Glass</div>
+          <div class="card-title">MS Player V8.2</div>
+          <div style="font-size:12px;opacity:0.84;margin:3px 0 10px">@_md__sahil_i · Liquid Glass Online</div>
           <button class="btn-pill btn-primary" id="btnIgCard" style="padding:8px 14px;font-size:12px">Follow on Instagram</button>
+        </div>
+      </div>
+
+      <div class="card glass">
+        <div class="card-head">
+          <span class="card-title">Offline Downloads Storage</span>
+          <span class="badge-mini saved" id="storageUsedLabel">0 MB</span>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin-bottom:10px" id="storageMeta">0 songs saved inside app for zero-data offline playback.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <button class="btn-pill btn-secondary" id="btnOpenSaved" style="padding:9px 12px;font-size:12px">Open Saved</button>
+          <button class="btn-pill btn-glass" id="btnClearDownloads" style="padding:9px 12px;font-size:12px">Clear Downloads</button>
         </div>
       </div>
 
@@ -252,11 +335,12 @@
     <button class="icon-btn" onclick="event.stopPropagation();nextTrack()">&#9197;</button>
   </div>
 
-  <!-- Floating Glass Capsule Dock -->
+  <!-- Floating Glass Capsule Dock (5 tabs) -->
   <nav id="dock" class="glass">
     <button class="dock-btn on" data-tab="lib"><span>&#9835;</span>Library</button>
+    <button class="dock-btn" data-tab="online"><span>&#9678;</span>Online</button>
     <button class="dock-btn" data-tab="now"><span>&#9673;</span>Player</button>
-    <button class="dock-btn" data-tab="eq"><span>&#8801;</span>Equalizer</button>
+    <button class="dock-btn" data-tab="eq"><span>&#8801;</span>EQ</button>
     <button class="dock-btn" data-tab="studio"><span>&#10022;</span>Studio</button>
   </nav>
 
