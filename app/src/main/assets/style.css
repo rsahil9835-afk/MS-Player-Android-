@@ -71,23 +71,12 @@ body{color:var(--custom-text)}
 .setting-row input[type=range]{width:100%}
 .setting-actions .btn{flex:1;min-width:125px}
 
-
-/* Smooth iOS-like scrolling */
-html {
-    scroll-behavior: smooth;
-    -webkit-text-size-adjust: 100%;
-}
-body {
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    -webkit-overflow-scrolling: touch;
-    touch-action: pan-y;
-}
-main {
-    overflow: visible;
-    -webkit-overflow-scrolling: touch;
-}
-.scroll {
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-}
+/* MS Player V6 - Poco C75 5G / Android 14+ Real Smooth Fix */
+body { background-attachment: scroll !important; }
+.glass, .btn { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.glass:after { animation: none !important; display: none !important; }
+#nav, #mini, #sheet.open { backdrop-filter: blur(10px) !important; -webkit-backdrop-filter: blur(10px) !important; transform: translateZ(0); }
+.np > .now-art-wrap > .art { animation: none !important; }
+#body, .np { padding-bottom: 165px !important; }
+#mini { bottom: calc(76px + var(--safe-bottom)) !important; }
+.card { contain: layout style paint; }
