@@ -796,3 +796,6 @@ body.theme-midnight .dl-btn.saved, body.theme-gold .dl-btn.saved { color: #86efa
   color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.45);
 }
 body.theme-midnight .live-pill, body.theme-gold .live-pill { color: #fca5a5; }
+
+/* MS_TOUCH_FIX */
+html,body,#app,.app,.main-view,.content,.nav,.bottom-nav,button,a,input{pointer-events:auto !important;touch-action:manipulation !important;}
