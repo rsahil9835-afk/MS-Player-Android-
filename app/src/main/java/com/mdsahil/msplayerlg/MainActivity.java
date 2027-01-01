@@ -23,9 +23,14 @@ import android.media.audiofx.Equalizer;
 import android.media.audiofx.Virtualizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
 import android.provider.MediaStore;
 import android.util.Log;
@@ -47,17 +52,41 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
     private static final int REQ_AUDIO_PERM = 201;
     private static final byte[] NO_ART = new byte[0];
+    private static final String USER_AGENT = "MSPlayer/8.2 (Android; LiquidGlass)";
+    private static final int MAX_REDIRECTS = 6;
+
     private final Object artLock = new Object();
+    private final Object dlIndexLock = new Object();
+    private final AtomicInteger playTokenGen = new AtomicInteger(0);
+    private final AtomicInteger httpReqGen = new AtomicInteger(0);
+
+    private final ExecutorService netPool = Executors.newFixedThreadPool(2);
+    private final ExecutorService dlPool = Executors.newSingleThreadExecutor();
+    private final ConcurrentHashMap<String, String> httpResults = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> dlProgress = new ConcurrentHashMap<>();
 
     private WebView webView;
     private MediaPlayer player;
@@ -69,11 +98,14 @@ public class MainActivity extends Activity {
     private AudioFocusRequest focusRequest;
     private PowerManager.WakeLock wakeLock;
 
-    private String currentId = "";
-    private boolean isPrepared = false;
-    private boolean isPausedByFocusLoss = false;
+    private volatile String currentId = "";
+    private volatile boolean isPrepared = false;
+    private volatile boolean isBuffering = false;
+    private volatile boolean isOnlineStream = false;
+    private volatile int bufferPercent = 0;
+    private volatile boolean isPausedByFocusLoss = false;
     private boolean noisyReceiverRegistered = false;
-    private float currentSpeed = 1.0f;
+    private volatile float currentSpeed = 1.0f;
 
     private boolean fxEnabled = true;
     private int[] savedBands = new int[]{0, 0, 0, 0, 0};
@@ -163,6 +195,7 @@ public class MainActivity extends Activity {
 
         setupMediaSession();
         registerNoisyReceiver();
+        ensureOfflineDirs();
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#ECEAF6"));
@@ -184,8 +217,13 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 try {
                     Uri uri = request.getUrl();
-                    if (uri != null && "msart.local".equals(uri.getHost()) && "/art".equals(uri.getPath())) {
-                        return serveAlbumArt(uri.getQueryParameter("id"));
+                    if (uri != null && "msart.local".equals(uri.getHost())) {
+                        String path = uri.getPath();
+                        if ("/art".equals(path)) {
+                            return serveAlbumArt(uri.getQueryParameter("id"));
+                        } else if ("/offart".equals(path)) {
+                            return serveOfflineArt(uri.getQueryParameter("id"));
+                        }
                     }
                 } catch (Throwable ignored) {}
                 return super.shouldInterceptRequest(view, request);
@@ -234,6 +272,159 @@ public class MainActivity extends Activity {
         }
     }
 
+    private File getOfflineRoot() {
+        File base = getExternalFilesDir(Environment.DIRECTORY_MUSIC);
+        if (base == null) base = getFilesDir();
+        return new File(base, "MSOffline");
+    }
+
+    private File getOfflineArtDir() {
+        return new File(getOfflineRoot(), "art");
+    }
+
+    private File getOfflineIndexFile() {
+        return new File(getOfflineRoot(), "downloads_index.json");
+    }
+
+    private void ensureOfflineDirs() {
+        try {
+            File root = getOfflineRoot();
+            if (!root.exists()) root.mkdirs();
+            File art = getOfflineArtDir();
+            if (!art.exists()) art.mkdirs();
+        } catch (Throwable ignored) {}
+    }
+
+    private String safeId(String raw) {
+        if (raw == null || raw.isEmpty()) return "track_" + System.currentTimeMillis();
+        String s = raw.replaceAll("[^a-zA-Z0-9_-]", "_");
+        if (s.length() > 64) s = s.substring(0, 64);
+        return s.isEmpty() ? "track_" + System.currentTimeMillis() : s;
+    }
+
+    private JSONArray readDownloadsIndex() {
+        synchronized (dlIndexLock) {
+            File f = getOfflineIndexFile();
+            if (!f.exists()) return new JSONArray();
+            try (FileInputStream fis = new FileInputStream(f);
+                 BufferedReader br = new BufferedReader(new InputStreamReader(fis, StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                String txt = sb.toString().trim();
+                return txt.isEmpty() ? new JSONArray() : new JSONArray(txt);
+            } catch (Throwable t) {
+                return new JSONArray();
+            }
+        }
+    }
+
+    private void writeDownloadsIndex(JSONArray arr) {
+        synchronized (dlIndexLock) {
+            ensureOfflineDirs();
+            File f = getOfflineIndexFile();
+            File tmp = new File(getOfflineRoot(), "downloads_index.tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+            } catch (Throwable t) {
+                return;
+            }
+            try {
+                if (f.exists()) f.delete();
+                tmp.renameTo(f);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private JSONObject findDownloadEntry(String id) {
+        JSONArray arr = readDownloadsIndex();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && id.equals(o.optString("id"))) {
+                return o;
+            }
+        }
+        return null;
+    }
+
+    private void upsertDownloadEntry(JSONObject entry) {
+        synchronized (dlIndexLock) {
+            JSONArray arr = readDownloadsIndex();
+            JSONArray next = new JSONArray();
+            String id = entry.optString("id");
+            next.put(entry);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !id.equals(o.optString("id"))) {
+                    next.put(o);
+                }
+            }
+            writeDownloadsIndex(next);
+        }
+    }
+
+    private boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= 23) {
+                Network nw = cm.getActiveNetwork();
+                if (nw == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(nw);
+                return caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
+            } else {
+                NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            }
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private HttpURLConnection openWithRedirects(String urlStr, String accept, int timeoutMs) throws Exception {
+        String current = urlStr;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            URL u = new URL(current);
+            String proto = u.getProtocol().toLowerCase();
+            if (!"http".equals(proto) && !"https".equals(proto)) {
+                throw new IllegalArgumentException("Unsupported protocol: " + proto);
+            }
+            HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            if (accept != null && !accept.isEmpty()) {
+                conn.setRequestProperty("Accept", accept);
+            }
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                current = new URL(u, loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new Exception("Too many redirects");
+    }
+
+    private void evalJs(String js) {
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private void applySystemBarAppearance(boolean lightBars) {
         try {
             Window w = getWindow();
@@ -279,14 +470,8 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
-        if (req == REQ_AUDIO_PERM && webView != null) {
-            runOnUiThread(() -> {
-                try {
-                    if (webView != null) {
-                        webView.evaluateJavascript("window.onPermissionUpdated && window.onPermissionUpdated()", null);
-                    }
-                } catch (Throwable ignored) {}
-            });
+        if (req == REQ_AUDIO_PERM) {
+            evalJs("window.onPermissionUpdated && window.onPermissionUpdated()");
         }
     }
 
@@ -337,20 +522,12 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onSkipToNext() {
-                    runOnUiThread(() -> {
-                        try {
-                            if (webView != null) webView.evaluateJavascript("window.onMediaNext && window.onMediaNext()", null);
-                        } catch (Throwable ignored) {}
-                    });
+                    evalJs("window.onMediaNext && window.onMediaNext()");
                 }
 
                 @Override
                 public void onSkipToPrevious() {
-                    runOnUiThread(() -> {
-                        try {
-                            if (webView != null) webView.evaluateJavascript("window.onMediaPrev && window.onMediaPrev()", null);
-                        } catch (Throwable ignored) {}
-                    });
+                    evalJs("window.onMediaPrev && window.onMediaPrev()");
                 }
 
                 @Override
@@ -464,8 +641,12 @@ public class MainActivity extends Activity {
 
     private void applySpeedIfPlaying() {
         if (player == null || !isPrepared) return;
+        if (isOnlineStream && currentSpeed == 1.0f) return;
         try {
             if (player.isPlaying()) {
+                int dur = 0;
+                try { dur = player.getDuration(); } catch (Throwable ignored) {}
+                if (dur <= 0) return;
                 PlaybackParams params = player.getPlaybackParams();
                 if (params == null) params = new PlaybackParams();
                 params.setSpeed(currentSpeed);
@@ -476,14 +657,60 @@ public class MainActivity extends Activity {
 
     private void releasePlayer() {
         isPrepared = false;
+        isBuffering = false;
+        bufferPercent = 0;
         releaseAudioFx();
         releaseWakeLock();
         if (player != null) {
-            try { player.stop(); } catch (Throwable ignored) {}
-            try { player.reset(); } catch (Throwable ignored) {}
-            try { player.release(); } catch (Throwable ignored) {}
+            MediaPlayer old = player;
             player = null;
+            try { old.stop(); } catch (Throwable ignored) {}
+            try { old.reset(); } catch (Throwable ignored) {}
+            try { old.release(); } catch (Throwable ignored) {}
         }
+    }
+
+    private void setupCommonListeners(MediaPlayer mpNew, final int token, final boolean online) {
+        mpNew.setOnBufferingUpdateListener((mp, percent) -> {
+            if (mp != player || token != playTokenGen.get()) return;
+            bufferPercent = Math.max(0, Math.min(100, percent));
+        });
+        mpNew.setOnInfoListener((mp, what, extra) -> {
+            if (mp != player || token != playTokenGen.get()) return false;
+            if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                isBuffering = true;
+            } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                isBuffering = false;
+            }
+            return false;
+        });
+        mpNew.setOnPreparedListener(mp -> {
+            if (mp != player || token != playTokenGen.get()) return;
+            try {
+                isPrepared = true;
+                isBuffering = false;
+                if (!online) bufferPercent = 100;
+                attachAudioFx(mp.getAudioSessionId());
+                mp.start();
+                applySpeedIfPlaying();
+                acquireWakeLock();
+                updateSessionState(PlaybackState.STATE_PLAYING);
+            } catch (Throwable ignored) {}
+        });
+        mpNew.setOnCompletionListener(mp -> {
+            if (mp != player || token != playTokenGen.get()) return;
+            isBuffering = false;
+            releaseWakeLock();
+            updateSessionState(PlaybackState.STATE_PAUSED);
+            evalJs("window.onTrackEnd && window.onTrackEnd()");
+        });
+        mpNew.setOnErrorListener((mp, what, extra) -> {
+            if (mp == player && token == playTokenGen.get()) {
+                releasePlayer();
+                evalJs("window.onTrackError && window.onTrackError()");
+            }
+            return true;
+        });
     }
 
     private WebResourceResponse serveAlbumArt(String id) {
@@ -554,6 +781,37 @@ public class MainActivity extends Activity {
         }
     }
 
+    private WebResourceResponse serveOfflineArt(String id) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Cache-Control", "public, max-age=86400");
+        if (id == null || id.isEmpty()) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
+        }
+        try {
+            File f = new File(getOfflineArtDir(), safeId(id) + ".jpg");
+            if (!f.exists() || f.length() == 0) {
+                return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
+            }
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", headers, new FileInputStream(f));
+        } catch (Throwable t) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private void putDlState(String id, String status, int pct, long done, long total, String msg) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("status", status);
+            o.put("pct", pct);
+            o.put("done", done);
+            o.put("total", total);
+            o.put("msg", msg == null ? "" : msg);
+            dlProgress.put(id, o.toString());
+        } catch (Throwable ignored) {}
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
@@ -572,7 +830,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        playTokenGen.incrementAndGet();
         releasePlayer();
+        try { netPool.shutdownNow(); } catch (Throwable ignored) {}
+        try { dlPool.shutdownNow(); } catch (Throwable ignored) {}
         if (noisyReceiverRegistered) {
             try { unregisterReceiver(noisyReceiver); } catch (Throwable ignored) {}
             noisyReceiverRegistered = false;
@@ -595,6 +856,8 @@ public class MainActivity extends Activity {
 
     class PlayerBridge {
         @JavascriptInterface public boolean hasPermission() { return hasAudioPermission(); }
+        @JavascriptInterface public boolean isOnline() { return isNetworkAvailable(); }
+
         @JavascriptInterface public void requestPermission() {
             runOnUiThread(() -> { try { requestAudioPermissionInternal(); } catch (Throwable ignored) {} });
         }
@@ -651,6 +914,7 @@ public class MainActivity extends Activity {
                         o.put("duration", c.getLong(4));
                         o.put("fmt", fmtLabel);
                         o.put("added", c.getLong(6));
+                        o.put("source", "local");
                         arr.put(o);
                     }
                 }
@@ -659,11 +923,66 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String httpGetAsync(String url) {
+            final String reqId = "req_" + httpReqGen.incrementAndGet();
+            netPool.execute(() -> {
+                JSONObject res = new JSONObject();
+                HttpURLConnection conn = null;
+                try {
+                    if (!isNetworkAvailable()) {
+                        res.put("ok", false);
+                        res.put("code", 0);
+                        res.put("error", "No internet connection");
+                    } else {
+                        conn = openWithRedirects(url, "application/json,text/plain,*/*", 12000);
+                        int code = conn.getResponseCode();
+                        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                        StringBuilder sb = new StringBuilder();
+                        if (is != null) {
+                            try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                                String line;
+                                int maxChars = 1500000;
+                                while ((line = br.readLine()) != null && sb.length() < maxChars) {
+                                    sb.append(line).append('\n');
+                                }
+                            }
+                        }
+                        res.put("ok", code >= 200 && code < 300);
+                        res.put("code", code);
+                        res.put("body", sb.toString());
+                        if (code < 200 || code >= 300) res.put("error", "HTTP " + code);
+                    }
+                } catch (Throwable t) {
+                    try {
+                        res.put("ok", false);
+                        res.put("code", -1);
+                        res.put("error", t.getMessage() != null ? t.getMessage() : "Network error");
+                    } catch (Throwable ignored) {}
+                } finally {
+                    if (conn != null) { try { conn.disconnect(); } catch (Throwable ignored) {} }
+                }
+                httpResults.put(reqId, res.toString());
+                evalJs("window.onNativeHttp && window.onNativeHttp('" + reqId + "')");
+            });
+            return reqId;
+        }
+
+        @JavascriptInterface
+        public String takeHttpResult(String reqId) {
+            if (reqId == null) return "";
+            String v = httpResults.remove(reqId);
+            return v == null ? "" : v;
+        }
+
+        @JavascriptInterface
         public void play(String id) {
             runOnUiThread(() -> {
+                final int token = playTokenGen.incrementAndGet();
                 try {
                     releasePlayer();
                     currentId = id;
+                    isOnlineStream = false;
+                    isBuffering = false;
                     isPausedByFocusLoss = false;
                     requestFocus();
                     Uri uri = ContentUris.withAppendedId(
@@ -674,40 +993,300 @@ public class MainActivity extends Activity {
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                             .setUsage(AudioAttributes.USAGE_MEDIA).build());
                     mpNew.setDataSource(MainActivity.this, uri);
-                    mpNew.setOnPreparedListener(mp -> {
-                        if (mp != player) return;
-                        try {
-                            isPrepared = true;
-                            attachAudioFx(mp.getAudioSessionId());
-                            mp.start();
-                            applySpeedIfPlaying();
-                            acquireWakeLock();
-                            updateSessionState(PlaybackState.STATE_PLAYING);
-                        } catch (Throwable ignored) {}
-                    });
-                    mpNew.setOnCompletionListener(mp -> {
-                        if (mp != player) return;
-                        releaseWakeLock();
-                        updateSessionState(PlaybackState.STATE_PAUSED);
-                        try {
-                            if (webView != null) webView.evaluateJavascript("window.onTrackEnd && window.onTrackEnd()", null);
-                        } catch (Throwable ignored) {}
-                    });
-                    mpNew.setOnErrorListener((mp, what, extra) -> {
-                        if (mp == player) releasePlayer();
-                        try {
-                            if (webView != null) webView.evaluateJavascript("window.onTrackError && window.onTrackError()", null);
-                        } catch (Throwable ignored) {}
-                        return true;
-                    });
+                    setupCommonListeners(mpNew, token, false);
                     mpNew.prepareAsync();
                 } catch (Throwable e) {
                     releasePlayer();
-                    try {
-                        if (webView != null) webView.evaluateJavascript("window.onTrackError && window.onTrackError()", null);
-                    } catch (Throwable ignored) {}
+                    evalJs("window.onTrackError && window.onTrackError()");
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void playUrl(String url, String id) {
+            runOnUiThread(() -> {
+                final int token = playTokenGen.incrementAndGet();
+                try {
+                    releasePlayer();
+                    currentId = id == null ? url : id;
+                    isPausedByFocusLoss = false;
+                    requestFocus();
+
+                    if (id != null && !id.isEmpty()) {
+                        JSONObject dl = findDownloadEntry(id);
+                        if (dl != null) {
+                            File local = new File(getOfflineRoot(), dl.optString("fileName"));
+                            if (local.exists() && local.length() > 1024) {
+                                isOnlineStream = false;
+                                isBuffering = false;
+                                MediaPlayer mpLocal = new MediaPlayer();
+                                player = mpLocal;
+                                mpLocal.setAudioAttributes(new AudioAttributes.Builder()
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .setUsage(AudioAttributes.USAGE_MEDIA).build());
+                                mpLocal.setDataSource(local.getAbsolutePath());
+                                setupCommonListeners(mpLocal, token, false);
+                                mpLocal.prepareAsync();
+                                return;
+                            }
+                        }
+                    }
+
+                    if (!isNetworkAvailable()) {
+                        evalJs("window.onTrackError && window.onTrackError('Internet off hai')");
+                        return;
+                    }
+                    isOnlineStream = true;
+                    isBuffering = true;
+                    bufferPercent = 0;
+
+                    MediaPlayer mpNew = new MediaPlayer();
+                    player = mpNew;
+                    mpNew.setAudioAttributes(new AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .setUsage(AudioAttributes.USAGE_MEDIA).build());
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("User-Agent", USER_AGENT);
+                    mpNew.setDataSource(MainActivity.this, Uri.parse(url), headers);
+                    setupCommonListeners(mpNew, token, true);
+                    mpNew.prepareAsync();
+                } catch (Throwable e) {
+                    releasePlayer();
+                    evalJs("window.onTrackError && window.onTrackError()");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void playDownload(String id) {
+            runOnUiThread(() -> {
+                final int token = playTokenGen.incrementAndGet();
+                try {
+                    JSONObject dl = findDownloadEntry(id);
+                    if (dl == null) {
+                        evalJs("window.onTrackError && window.onTrackError('Download file nahi mili')");
+                        return;
+                    }
+                    File f = new File(getOfflineRoot(), dl.optString("fileName"));
+                    if (!f.exists() || f.length() < 1024) {
+                        evalJs("window.onTrackError && window.onTrackError('Download file missing')");
+                        return;
+                    }
+                    releasePlayer();
+                    currentId = id;
+                    isOnlineStream = false;
+                    isBuffering = false;
+                    isPausedByFocusLoss = false;
+                    requestFocus();
+                    MediaPlayer mpNew = new MediaPlayer();
+                    player = mpNew;
+                    mpNew.setAudioAttributes(new AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .setUsage(AudioAttributes.USAGE_MEDIA).build());
+                    mpNew.setDataSource(f.getAbsolutePath());
+                    setupCommonListeners(mpNew, token, false);
+                    mpNew.prepareAsync();
+                } catch (Throwable e) {
+                    releasePlayer();
+                    evalJs("window.onTrackError && window.onTrackError()");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getDownloads() {
+            JSONArray raw = readDownloadsIndex();
+            JSONArray valid = new JSONArray();
+            File root = getOfflineRoot();
+            for (int i = 0; i < raw.length(); i++) {
+                JSONObject o = raw.optJSONObject(i);
+                if (o == null) continue;
+                File f = new File(root, o.optString("fileName"));
+                if (f.exists() && f.length() > 1024) {
+                    try {
+                        o.put("sizeBytes", f.length());
+                        File af = new File(getOfflineArtDir(), safeId(o.optString("id")) + ".jpg");
+                        o.put("hasLocalArt", af.exists() && af.length() > 0);
+                    } catch (Throwable ignored) {}
+                    valid.put(o);
+                }
+            }
+            return valid.toString();
+        }
+
+        @JavascriptInterface
+        public String getDownloadsProgress() {
+            JSONArray arr = new JSONArray();
+            for (String json : dlProgress.values()) {
+                try { arr.put(new JSONObject(json)); } catch (Throwable ignored) {}
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public boolean downloadTrack(String id, String title, String artist, String album,
+                                     long durationMs, String downloadUrl, String artUrl) {
+            if (id == null || id.isEmpty() || downloadUrl == null || downloadUrl.isEmpty()) return false;
+            if (!isNetworkAvailable()) {
+                putDlState(id, "error", 0, 0, 0, "Internet off hai");
+                return false;
+            }
+            JSONObject existing = findDownloadEntry(id);
+            if (existing != null) {
+                File f = new File(getOfflineRoot(), existing.optString("fileName"));
+                if (f.exists() && f.length() > 1024) {
+                    putDlState(id, "done", 100, f.length(), f.length(), "Already saved");
+                    return true;
+                }
+            }
+            putDlState(id, "queued", 0, 0, 0, "Queued");
+            dlPool.execute(() -> {
+                HttpURLConnection conn = null;
+                File partFile = null;
+                try {
+                    ensureOfflineDirs();
+                    String sid = safeId(id);
+                    partFile = new File(getOfflineRoot(), sid + ".part");
+                    putDlState(id, "downloading", 1, 0, 0, "Connecting...");
+
+                    conn = openWithRedirects(downloadUrl, "audio/*,*/*", 20000);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("Download unavailable (HTTP " + code + ")");
+                    }
+                    String ct = conn.getContentType();
+                    String ext = ".mp3";
+                    if (ct != null) {
+                        String ctl = ct.toLowerCase();
+                        if (ctl.contains("mp4") || ctl.contains("m4a") || ctl.contains("aac")) ext = ".m4a";
+                        else if (ctl.contains("ogg") || ctl.contains("opus")) ext = ".ogg";
+                        else if (ctl.contains("flac")) ext = ".flac";
+                        else if (ctl.contains("wav")) ext = ".wav";
+                    }
+                    long total = conn.getContentLengthLong();
+                    long done = 0;
+                    byte[] buf = new byte[16 * 1024];
+                    long lastPush = 0;
+
+                    try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                         FileOutputStream fos = new FileOutputStream(partFile)) {
+                        int n;
+                        while ((n = is.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                            done += n;
+                            long now = System.currentTimeMillis();
+                            if (now - lastPush > 220) {
+                                int pct = (total > 0) ? (int) Math.min(99, (done * 100L) / total) : 0;
+                                putDlState(id, "downloading", pct, done, total, "Downloading...");
+                                lastPush = now;
+                            }
+                        }
+                        fos.flush();
+                    }
+                    if (done < 2048) throw new Exception("Invalid audio file");
+
+                    String finalName = sid + ext;
+                    File finalFile = new File(getOfflineRoot(), finalName);
+                    if (finalFile.exists()) finalFile.delete();
+                    if (!partFile.renameTo(finalFile)) {
+                        throw new Exception("Save failed");
+                    }
+
+                    boolean hasArt = false;
+                    if (artUrl != null && !artUrl.isEmpty() && artUrl.startsWith("http")) {
+                        HttpURLConnection ac = null;
+                        try {
+                            ac = openWithRedirects(artUrl, "image/*,*/*", 10000);
+                            if (ac.getResponseCode() >= 200 && ac.getResponseCode() < 300) {
+                                File af = new File(getOfflineArtDir(), sid + ".jpg");
+                                try (InputStream ais = ac.getInputStream();
+                                     FileOutputStream afos = new FileOutputStream(af)) {
+                                    byte[] ab = new byte[8192];
+                                    int an;
+                                    while ((an = ais.read(ab)) != -1) afos.write(ab, 0, an);
+                                    afos.flush();
+                                }
+                                hasArt = af.exists() && af.length() > 500;
+                            }
+                        } catch (Throwable ignored) {
+                        } finally {
+                            if (ac != null) { try { ac.disconnect(); } catch (Throwable ignored) {} }
+                        }
+                    }
+
+                    JSONObject meta = new JSONObject();
+                    meta.put("id", id);
+                    meta.put("title", title == null ? "Track" : title);
+                    meta.put("artist", artist == null ? "Artist" : artist);
+                    meta.put("album", album == null ? "MS Offline" : album);
+                    meta.put("duration", durationMs);
+                    meta.put("fmt", ext.substring(1).toUpperCase());
+                    meta.put("fileName", finalName);
+                    meta.put("sizeBytes", finalFile.length());
+                    meta.put("artUrl", artUrl == null ? "" : artUrl);
+                    meta.put("hasLocalArt", hasArt);
+                    meta.put("source", "download");
+                    meta.put("added", System.currentTimeMillis() / 1000L);
+                    upsertDownloadEntry(meta);
+
+                    putDlState(id, "done", 100, finalFile.length(), finalFile.length(), "Saved Offline");
+                    evalJs("window.onDownloadDone && window.onDownloadDone('" + sid + "')");
+                } catch (Throwable t) {
+                    if (partFile != null && partFile.exists()) {
+                        try { partFile.delete(); } catch (Throwable ignored) {}
+                    }
+                    putDlState(id, "error", 0, 0, 0, t.getMessage() != null ? t.getMessage() : "Download failed");
+                    evalJs("window.onDownloadError && window.onDownloadError()");
+                } finally {
+                    if (conn != null) { try { conn.disconnect(); } catch (Throwable ignored) {} }
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public boolean deleteDownload(String id) {
+            if (id == null || id.isEmpty()) return false;
+            synchronized (dlIndexLock) {
+                JSONArray arr = readDownloadsIndex();
+                JSONArray next = new JSONArray();
+                boolean removed = false;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    if (id.equals(o.optString("id"))) {
+                        File f = new File(getOfflineRoot(), o.optString("fileName"));
+                        if (f.exists()) f.delete();
+                        File af = new File(getOfflineArtDir(), safeId(id) + ".jpg");
+                        if (af.exists()) af.delete();
+                        removed = true;
+                    } else {
+                        next.put(o);
+                    }
+                }
+                writeDownloadsIndex(next);
+                dlProgress.remove(id);
+                return removed;
+            }
+        }
+
+        @JavascriptInterface
+        public void clearAllDownloads() {
+            synchronized (dlIndexLock) {
+                JSONArray arr = readDownloadsIndex();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    File f = new File(getOfflineRoot(), o.optString("fileName"));
+                    if (f.exists()) f.delete();
+                }
+                File artDir = getOfflineArtDir();
+                if (artDir.exists() && artDir.listFiles() != null) {
+                    for (File af : artDir.listFiles()) af.delete();
+                }
+                writeDownloadsIndex(new JSONArray());
+                dlProgress.clear();
+            }
         }
 
         @JavascriptInterface
@@ -743,8 +1322,12 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 try {
                     if (player != null && isPrepared) {
-                        player.seekTo(Math.max(0, ms));
-                        updateSessionState(player.isPlaying() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED);
+                        int dur = 0;
+                        try { dur = player.getDuration(); } catch (Throwable ignored) {}
+                        if (dur > 0) {
+                            player.seekTo(Math.max(0, Math.min(dur, ms)));
+                            updateSessionState(player.isPlaying() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED);
+                        }
                     }
                 } catch (Throwable ignored) {}
             });
@@ -764,8 +1347,16 @@ public class MainActivity extends Activity {
                 if (player != null && isPrepared) {
                     try { playing = player.isPlaying(); pos = player.getCurrentPosition(); dur = player.getDuration(); } catch (Throwable ignored) {}
                 }
-                o.put("playing", playing); o.put("pos", pos); o.put("dur", dur);
-                o.put("id", currentId); o.put("speed", currentSpeed);
+                boolean isLive = isOnlineStream && isPrepared && dur <= 0;
+                o.put("playing", playing);
+                o.put("buffering", isBuffering);
+                o.put("bufPct", bufferPercent);
+                o.put("online", isOnlineStream);
+                o.put("live", isLive);
+                o.put("pos", Math.max(0, pos));
+                o.put("dur", Math.max(0, dur));
+                o.put("id", currentId);
+                o.put("speed", currentSpeed);
             } catch (Throwable ignored) {}
             return o.toString();
         }
