@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>MS Player V8.1</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="theme-pearl font-modern">
+  <!-- Animated Liquid Iridescent Background -->
+  <div id="liquidBg">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+    <div class="blob b4"></div>
+    <div class="blob b5"></div>
+  </div>
+
+  <!-- Opening Splash Animation -->
+  <div id="splash">
+    <div class="splash-card glass">
+      <div class="ring-wrap">
+        <img src="./profile.jpg" alt="MS" onerror="this.style.visibility='hidden'">
+      </div>
+      <div class="splash-title">MS Player</div>
+      <div class="splash-sub">Liquid Glass V8.1</div>
+      <div class="splash-ig glass">
+        <img src="./profile.jpg" alt="IG" onerror="this.style.display='none'">
+        <span>@_md__sahil_i</span>
+      </div>
+      <div class="splash-bar"><div id="splashFill"></div></div>
+      <div id="splashPct">0%</div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast glass"></div>
+
+  <div id="app">
+    <!-- ===== VIEW 1: LIBRARY ===== -->
+    <section id="viewLib" class="view active">
+      <div class="topbar">
+        <div>
+          <div class="brand-title">MS Player</div>
+          <div class="brand-meta" id="songCount">0 tracks · Offline</div>
+        </div>
+        <button class="ig-pill glass" id="igBtnHeader">
+          <img src="./profile.jpg" alt="Profile" onerror="this.style.display='none'">
+          <span>@_md__sahil_i</span>
+        </button>
+      </div>
+
+      <div id="permCard" class="perm-box glass" style="display:none">
+        <div class="card-title" style="margin-bottom:8px">Audio Permission Needed</div>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:14px">Phone ke offline songs scan aur play karne ke liye audio access allow karein.</p>
+        <button class="btn-pill btn-primary" onclick="window.requestPerm && window.requestPerm()">Allow Audio Access</button>
+      </div>
+
+      <div class="hero hero-iris">
+        <div class="hero-kicker" id="heroKicker">Liquid Glass Sound</div>
+        <div class="hero-title" id="heroTitle">Ready for Studio Audio</div>
+        <div class="hero-desc" id="heroDesc">Offline native playback, real 5-band Equalizer aur smooth neon glass UI.</div>
+        <div class="hero-actions">
+          <button class="btn-pill btn-primary" id="heroBtnPlay">Shuffle Play</button>
+          <button class="btn-pill btn-secondary" id="heroBtnEq">Pro Equalizer</button>
+        </div>
+      </div>
+
+      <div class="search-wrap glass">
+        <input id="searchInput" type="text" placeholder="Search songs, artists, albums...">
+        <button id="searchClear" class="search-btn" title="Search">&#8981;</button>
+      </div>
+
+      <div class="seg-tabs glass" id="segTabs">
+        <button class="seg-btn on" data-sub="all">Songs</button>
+        <button class="seg-btn" data-sub="fav">Favs</button>
+        <button class="seg-btn" data-sub="recent">Recent</button>
+        <button class="seg-btn" data-sub="playlists">Lists</button>
+      </div>
+
+      <div class="toolbar-row" id="toolbarRow">
+        <small id="subLabel" style="color:var(--muted);font-weight:700">All Tracks</small>
+        <select id="sortSelect" class="sort-select glass">
+          <option value="recent">Newest</option>
+          <option value="title">Title A-Z</option>
+          <option value="artist">Artist A-Z</option>
+          <option value="dur">Duration</option>
+        </select>
+      </div>
+
+      <div id="playlistBar" style="display:none;margin-bottom:10px;gap:8px;flex-wrap:wrap"></div>
+      <div id="songList"></div>
+    </section>
+
+    <!-- ===== VIEW 2: NOW PLAYING ===== -->
+    <section id="viewNow" class="view">
+      <div class="np-head">
+        <button class="icon-btn glass" onclick="switchTab('lib')">&#8249;</button>
+        <span class="np-badge glass">Now Playing</span>
+        <button class="icon-btn glass" id="npFav">&#9825;</button>
+      </div>
+
+      <div class="np-art-stage glass" id="npArtFrame">
+        <div class="np-art-inner">
+          <span id="npArtFallback">&#9835;</span>
+          <img id="npArtImg" alt="Cover" style="display:none" onerror="this.style.display='none';document.getElementById('npArtFallback').style.display='block'">
+        </div>
+      </div>
+
+      <div class="viz-strip" id="npBars"></div>
+
+      <div class="np-info">
+        <div id="npTitle">No Track Selected</div>
+        <div id="npArtist">Choose a song from Library</div>
+        <div id="npMeta" class="glass">LOCAL · HI-FI</div>
+      </div>
+
+      <input type="range" id="seekBar" min="0" max="100" value="0">
+      <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+
+      <div class="controls">
+        <button class="ctrl-btn" id="btnShuffle" title="Shuffle">&#8644;</button>
+        <button class="ctrl-btn" id="btnPrev" title="Previous">&#9198;</button>
+        <button class="play-main" id="btnPlay" title="Play/Pause">&#9654;</button>
+        <button class="ctrl-btn" id="btnNext" title="Next">&#9197;</button>
+        <button class="ctrl-btn" id="btnRepeat" title="Repeat">&#8635;</button>
+      </div>
+
+      <div class="quick-pills">
+        <button class="qp-btn glass" id="btnSpeed">1.0x</button>
+        <button class="qp-btn glass" id="btnSleep">Sleep</button>
+        <button class="qp-btn glass" id="btnAddPl">+ List</button>
+        <button class="qp-btn glass" id="btnGoEq">EQ</button>
+      </div>
+    </section>
+
+    <!-- ===== VIEW 3: EQUALIZER ===== -->
+    <section id="viewEq" class="view">
+      <div class="topbar">
+        <div>
+          <div class="brand-title">Equalizer</div>
+          <div class="brand-meta">Hardware Audio FX Studio</div>
+        </div>
+        <button class="btn-pill btn-primary" id="eqToggle">ON</button>
+      </div>
+
+      <div class="presets-row" id="eqPresets"></div>
+
+      <div class="card glass">
+        <div class="eq-viz" id="eqViz"></div>
+        <div class="eq-bands" id="eqBands"></div>
+      </div>
+
+      <div class="card glass">
+        <div class="slider-row">
+          <div class="slider-label"><span>Bass Boost</span><span id="bassVal">22%</span></div>
+          <input type="range" id="bassSlider" min="0" max="1000" value="220">
+        </div>
+        <div class="slider-row" style="margin-bottom:4px">
+          <div class="slider-label"><span>3D Surround / Virtualizer</span><span id="virtVal">18%</span></div>
+          <input type="range" id="virtSlider" min="0" max="1000" value="180">
+        </div>
+      </div>
+
+      <button class="btn-pill btn-secondary" id="eqReset" style="width:100%">Reset Flat Studio</button>
+    </section>
+
+    <!-- ===== VIEW 4: STUDIO / CUSTOMIZE ===== -->
+    <section id="viewStudio" class="view">
+      <div class="topbar">
+        <div>
+          <div class="brand-title">Studio</div>
+          <div class="brand-meta">Theme, Glass &amp; Creator</div>
+        </div>
+      </div>
+
+      <div class="card hero-iris creator-card">
+        <div class="creator-avatars">
+          <img class="av-photo" src="./profile.jpg" alt="Profile" onerror="this.style.visibility='hidden'">
+          <img class="av-sketch" src="./sketch_icon.png" alt="Sketch" onerror="this.style.display='none'">
+        </div>
+        <div style="flex:1;min-width:0">
+          <div class="card-title">MS Player V8.1</div>
+          <div style="font-size:12px;opacity:0.84;margin:3px 0 10px">@_md__sahil_i · Liquid Glass</div>
+          <button class="btn-pill btn-primary" id="btnIgCard" style="padding:8px 14px;font-size:12px">Follow on Instagram</button>
+        </div>
+      </div>
+
+      <div class="card glass">
+        <div class="card-head"><span class="card-title">Liquid Theme Presets</span></div>
+        <div class="theme-grid" id="themePresets">
+          <button class="theme-chip" data-theme="pearl"><span class="sw" style="background:linear-gradient(135deg,#8b6bf6,#48c9d0,#f8bfa8)"></span>Pearl Liquid</button>
+          <button class="theme-chip" data-theme="midnight"><span class="sw" style="background:linear-gradient(135deg,#080716,#8f6bff,#3ee7f0)"></span>Midnight Neon</button>
+          <button class="theme-chip" data-theme="aqua"><span class="sw" style="background:linear-gradient(135deg,#1ec3c8,#6875f5,#a5e6ff)"></span>Aqua Prism</button>
+          <button class="theme-chip" data-theme="rose"><span class="sw" style="background:linear-gradient(135deg,#e471a5,#8d74f5,#ffc2ab)"></span>Rose Quartz</button>
+          <button class="theme-chip" data-theme="gold" style="grid-column:1 / -1"><span class="sw" style="background:linear-gradient(135deg,#171310,#d9a74a,#9c7ff0)"></span>Obsidian Gold</button>
+        </div>
+
+        <div class="card-title" style="font-size:13px;margin:8px 0">Custom Colors</div>
+        <div class="color-row">
+          <label class="col-box"><input type="color" id="colPrimary" value="#8b6bf6"><span>Primary</span></label>
+          <label class="col-box"><input type="color" id="colSecondary" value="#48c9d0"><span>Secondary</span></label>
+          <label class="col-box"><input type="color" id="colGlow" value="#9f7dff"><span>Neon Glow</span></label>
+        </div>
+      </div>
+
+      <div class="card glass">
+        <div class="card-head"><span class="card-title">Glass &amp; Motion</span></div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Glass Transparency</span><span id="valAlpha">48%</span></div>
+          <input type="range" id="rangeAlpha" min="8" max="80" value="48">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Frosted Blur (Safe)</span><span id="valBlur">8px</span></div>
+          <input type="range" id="rangeBlur" min="0" max="16" value="8">
+        </div>
+        <div class="slider-row">
+          <div class="slider-label"><span>Neon Glow Intensity</span><span id="valGlow">85%</span></div>
+          <input type="range" id="rangeGlow" min="0" max="150" value="85">
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <span style="font-size:13px;font-weight:700">Liquid Background Motion</span>
+          <button class="btn-pill btn-secondary" id="animToggle" style="padding:7px 14px;font-size:12px">ON</button>
+        </div>
+      </div>
+
+      <div class="card glass">
+        <div class="card-head"><span class="card-title">Premium Font Style</span></div>
+        <div class="font-grid" id="fontOptions">
+          <button class="font-btn" data-font="modern" style="font-family:'MSLato',sans-serif"><b>Modern Sans</b><small>Lato clean</small></button>
+          <button class="font-btn" data-font="minimal" style="font-family:'MSLato',sans-serif;font-weight:300"><b>Airy Minimal</b><small>Lato light</small></button>
+          <button class="font-btn" data-font="serif" style="font-family:'MSSerif',Georgia,serif"><b>Editorial Serif</b><small>Noto Serif luxury</small></button>
+          <button class="font-btn" data-font="tech" style="font-family:'sans-serif-condensed',sans-serif"><b>Studio Tech</b><small>Tight &amp; pro</small></button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+        <button class="btn-pill btn-secondary" id="btnReplay">Replay Intro</button>
+        <button class="btn-pill btn-glass" id="btnRescan">Rescan Music</button>
+      </div>
+      <button class="btn-pill btn-glass" id="btnResetTheme" style="width:100%">Reset Default Look</button>
+    </section>
+  </div>
+
+  <!-- Mini Floating Player -->
+  <div id="mini" class="glass" onclick="switchTab('now')">
+    <div class="art-box"><span>&#9835;</span><img id="miniArt" alt="" style="display:none" onerror="this.style.display='none'"></div>
+    <div class="s-meta">
+      <div class="s-title" id="miniTitle">-</div>
+      <div class="s-sub" id="miniArtist">-</div>
+    </div>
+    <button class="icon-btn" id="miniPlay" onclick="event.stopPropagation();togglePlay()">&#9654;</button>
+    <button class="icon-btn" onclick="event.stopPropagation();nextTrack()">&#9197;</button>
+  </div>
+
+  <!-- Floating Glass Capsule Dock -->
+  <nav id="dock" class="glass">
+    <button class="dock-btn on" data-tab="lib"><span>&#9835;</span>Library</button>
+    <button class="dock-btn" data-tab="now"><span>&#9673;</span>Player</button>
+    <button class="dock-btn" data-tab="eq"><span>&#8801;</span>Equalizer</button>
+    <button class="dock-btn" data-tab="studio"><span>&#10022;</span>Studio</button>
+  </nav>
+
+  <!-- Playlist Modal -->
+  <div id="plModal">
+    <div class="modal-card glass">
+      <div class="card-head">
+        <span class="card-title">Playlists</span>
+        <button class="icon-btn glass" id="plModalClose">&#10005;</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px">
+        <input id="newPlName" class="glass" style="flex:1;padding:10px 14px;border-radius:999px;color:var(--ink);font-family:inherit;outline:none" placeholder="New playlist name...">
+        <button class="btn-pill btn-primary" id="btnCreatePl" style="padding:10px 14px">+</button>
+      </div>
+      <div id="plModalBody" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
