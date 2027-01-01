@@ -1,3 +1,21 @@
+
+/* MS_MEDIA_SAFE_BOOT */
+(function(){
+  try{
+    if(typeof window !== 'undefined'){
+      window.__MS_SAFE_MEDIA = true;
+      window.addEventListener('error', function(e){
+        try{
+          var el = document.querySelector('#tracks,.tracks,#trackList,.track-list,.library-list,[id*="track"]');
+          if(el && !el.dataset.msErrShown){
+            el.dataset.msErrShown = '1';
+          }
+        }catch(_){}
+      });
+    }
+  }catch(_){}
+})();
+
 (() => {
   const bridge = window.AndroidPlayer || null;
   const APP_NAME = 'MSPlayer';
