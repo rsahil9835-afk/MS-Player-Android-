@@ -462,12 +462,27 @@
 
     const baseQueries = [
           'bollywood hindi hits', 'arijit singh hindi songs', 'punjabi hits sidhu diljit',
-          'bhojpuri south indian songs', 'indian phonk lofi remix', 'shreya ghoshal songs',
-          'atif aslam hindi hits', 'badshah honey singh rap', 'tamil telugu hits',
-          'marathi gujarati songs', 'bhakti hindi bhajan', '90s bollywood evergreen'
+          'bhojpuri hits khesari pawan', 'indian phonk lofi remix', 'shreya ghoshal songs',
+          'atif aslam hindi hits', 'badshah honey singh rap', 'tamil hits anirudh',
+          'telugu hits dsp', 'marathi dj hits', 'gujarati garba songs',
+          'bhakti hindi bhajan', '90s bollywood evergreen', '2000s bollywood romantic',
+          'jubin nautiyal neha kakkar', 'ap dhillon shubh punjabi', 'maithili bhojpuri folk',
+          'bengali hits arijit', 'kannada malayalam hits', 'indian hip hop seedhe maut',
+          'sufi qawwali coke studio', 'indian wedding dhol hits', 'sad hindi lofi songs'
         ];
+    const batchIdx = Number(localStorage.getItem('ms_in_batch') || '0');
+    const nextBatch = appendMode ? ((batchIdx + 1) % 4) : 0;
+    try { localStorage.setItem('ms_in_batch', String(nextBatch)); } catch (e) {}
+    const sliceStart = nextBatch * 6;
     const queries = activeGenre === 'All'
-      ? (appendMode ? baseQueries.slice(5) : baseQueries.slice(0, 6))
+      ? baseQueries.slice(sliceStart, sliceStart + 6)
+      : [
+          activeGenre + ' hindi india',
+          activeGenre + ' bollywood',
+          activeGenre + ' punjabi',
+          activeGenre + ' bhojpuri',
+          activeGenre + ' phonk'
+        ]
       : [
           activeGenre + ' hindi india',
           activeGenre + ' bollywood',
@@ -506,7 +521,7 @@
     }
 
     queries.forEach(q => {
-      const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=40';
+      const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=75';
       nativeGetJson(inUrl, res => {
         if (res.ok && res.body) {
           try { pushUnique(normalizeITunesTracks(JSON.parse(res.body).results)); } catch (e) {}
