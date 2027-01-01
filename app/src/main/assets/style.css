@@ -70,3 +70,24 @@ body{color:var(--custom-text)}
 .setting-row{gap:11px}
 .setting-row input[type=range]{width:100%}
 .setting-actions .btn{flex:1;min-width:125px}
+
+
+/* Smooth iOS-like scrolling */
+html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+}
+body {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+}
+main {
+    overflow: visible;
+    -webkit-overflow-scrolling: touch;
+}
+.scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+}
