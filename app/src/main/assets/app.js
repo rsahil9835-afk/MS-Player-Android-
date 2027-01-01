@@ -1,21 +1,3 @@
-
-/* MS_MEDIA_SAFE_BOOT */
-(function(){
-  try{
-    if(typeof window !== 'undefined'){
-      window.__MS_SAFE_MEDIA = true;
-      window.addEventListener('error', function(e){
-        try{
-          var el = document.querySelector('#tracks,.tracks,#trackList,.track-list,.library-list,[id*="track"]');
-          if(el && !el.dataset.msErrShown){
-            el.dataset.msErrShown = '1';
-          }
-        }catch(_){}
-      });
-    }
-  }catch(_){}
-})();
-
 (() => {
   const bridge = window.AndroidPlayer || null;
   const APP_NAME = 'MSPlayer';
@@ -53,9 +35,7 @@
     midnight: ['#080716', false],
     aqua: ['#e6f4f7', true],
     rose: ['#f6ecf1', true],
-    gold: ['#0c0a09', false],
-    cyber: ['#070b18', false],
-    sunset: ['#180c14', false]
+    gold: ['#0c0a09', false]
   };
 
   const EQ_PRESETS = {
@@ -167,48 +147,13 @@
   }
 
   /* ===== Native HTTP Helper (CORS-free via Java HttpURLConnection) ===== */
-  /* MS_FETCH_FALLBACK */
   function nativeGetJson(url, cb) {
-    var done = false;
-    function finish(payload) {
-      if (done) return;
-      done = true;
-      try { cb(payload); } catch (_) {}
-    }
-    var timer = setTimeout(function() {
-      if (done) return;
-      if (typeof fetch === 'function') {
-        fetch(url, { cache: 'no-store' })
-          .then(function(r) { return r.text(); })
-          .then(function(txt) { finish({ ok: true, body: txt }); })
-          .catch(function(err) { finish({ ok: false, error: String(err || 'timeout') }); });
-      } else {
-        finish({ ok: false, error: 'timeout' });
-      }
-    }, 6500);
-    var wrappedCb = function(res) {
-      clearTimeout(timer);
-      finish(res);
-    };
     if (!bridge || !bridge.httpGetAsync) {
-      clearTimeout(timer);
-      if (typeof fetch === 'function') {
-        fetch(url, { cache: 'no-store' })
-          .then(function(r) { return r.text(); })
-          .then(function(txt) { finish({ ok: true, body: txt }); })
-          .catch(function(err) { finish({ ok: false, error: 'Native bridge unavailable' }); });
-      } else {
-        finish({ ok: false, error: 'Native bridge unavailable' });
-      }
+      cb({ ok: false, error: 'Native bridge unavailable' });
       return;
     }
-    try {
-      const reqId = bridge.httpGetAsync(url);
-      httpCallbacks[reqId] = wrappedCb;
-    } catch (e) {
-      clearTimeout(timer);
-      finish({ ok: false, error: String(e || 'bridge error') });
-    }
+    const reqId = bridge.httpGetAsync(url);
+    httpCallbacks[reqId] = cb;
   }
   window.onNativeHttp = (reqId) => {
     const cb = httpCallbacks[reqId];
@@ -507,91 +452,45 @@
     });
   }
 
-  function fetchAudiusTrending(retryCount, appendMode) {
-    appendMode = Boolean(appendMode);
+  function fetchAudiusTrending(retryCount) {
     retryCount = retryCount || 0;
-    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Top 100+ & Phonk' : ('India 100+ · ' + activeGenre);
-    setOnlineStatus('Loading 100+ Indian songs...', 'load');
+    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Hits + Trending' : ('India & ' + activeGenre);
+    setOnlineStatus('Loading Indian songs first...', 'load');
 
-    const baseQueries = [
-          'bollywood hindi hits', 'arijit singh hindi songs', 'punjabi hits sidhu diljit',
-          'bhojpuri hits khesari pawan', 'indian phonk lofi remix', 'shreya ghoshal songs',
-          'atif aslam hindi hits', 'badshah honey singh rap', 'tamil hits anirudh',
-          'telugu hits dsp', 'marathi dj hits', 'gujarati garba songs',
-          'bhakti hindi bhajan', '90s bollywood evergreen', '2000s bollywood romantic',
-          'jubin nautiyal neha kakkar', 'ap dhillon shubh punjabi', 'maithili bhojpuri folk',
-          'bengali hits arijit', 'kannada malayalam hits', 'indian hip hop seedhe maut',
-          'sufi qawwali coke studio', 'indian wedding dhol hits', 'sad hindi lofi songs'
-        ];
-    const batchIdx = Number(localStorage.getItem('ms_in_batch') || '0');
-    const nextBatch = appendMode ? ((batchIdx + 1) % 4) : 0;
-    try { localStorage.setItem('ms_in_batch', String(nextBatch)); } catch (e) {}
-    const sliceStart = nextBatch * 6;
-    const queries = activeGenre === 'All'
-      ? baseQueries.slice(sliceStart, sliceStart + 6)
-      : [
-          activeGenre + ' hindi india',
-          activeGenre + ' bollywood',
-          activeGenre + ' punjabi',
-          activeGenre + ' bhojpuri',
-          activeGenre + ' phonk'
-        ]
-      : [
-          activeGenre + ' hindi india',
-          activeGenre + ' bollywood',
-          activeGenre + ' punjabi',
-          activeGenre + ' phonk'
-        ];
-
-    const seen = new Set(appendMode ? onlineTracks.map(t => t && t.id).filter(Boolean) : []);
-    const indiaPool = appendMode ? onlineTracks.filter(t => t && t.provider === 'itunes') : [];
+    let indiaTracks = [];
     let audiusList = [];
     let done = 0;
-    const totalCalls = queries.length + 1;
 
-    function pushUnique(list) {
-      if (!Array.isArray(list)) return;
-      list.forEach(t => {
-        if (t && t.id && !seen.has(t.id)) {
-          seen.add(t.id);
-          indiaPool.push(t);
-        }
-      });
-    }
-
-    function onDone() {
+    function renderMergedTrending() {
       done++;
-      const audiusUnique = audiusList.filter(t => t && t.id && !seen.has(t.id));
-      onlineTracks = indiaPool.concat(audiusUnique);
+      onlineTracks = indiaTracks.concat(audiusList);
       if (onlineTracks.length > 0) {
-        const mode = done < totalCalls ? 'load' : 'ok';
-        setOnlineStatus('India First · ' + onlineTracks.length + ' tracks', mode);
+        setOnlineStatus('India First · ' + onlineTracks.length + ' tracks ready', 'ok');
         renderOnlineList();
-      } else if (done >= totalCalls) {
+      } else if (done >= 2) {
         setOnlineStatus('Server slow — Refresh try karein', 'off');
         renderOnlineList('Tracks load nahi hue. Refresh dabayein.');
       }
     }
 
-    queries.forEach(q => {
-      const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=75';
-      nativeGetJson(inUrl, res => {
-        if (res.ok && res.body) {
-          try { pushUnique(normalizeITunesTracks(JSON.parse(res.body).results)); } catch (e) {}
-        }
-        onDone();
-      });
+    const qIndia = activeGenre === 'All' ? 'arijit bollywood hindi punjabi hits' : (activeGenre + ' hindi india');
+    const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(qIndia) + '&country=IN&media=music&entity=song&limit=25';
+    nativeGetJson(inUrl, res => {
+      if (res.ok && res.body) {
+        try { indiaTracks = normalizeITunesTracks(JSON.parse(res.body).results); } catch (e) {}
+      }
+      renderMergedTrending();
     });
 
     resolveAudiusHost(host => {
-      if (!host) { onDone(); return; }
-      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=25';
+      if (!host) { renderMergedTrending(); return; }
+      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=20';
       if (activeGenre && activeGenre !== 'All') url += '&genre=' + encodeURIComponent(activeGenre);
       nativeGetJson(url, res => {
         if (res.ok && res.body) {
           try { audiusList = normalizeAudiusTracks(JSON.parse(res.body).data, host); } catch (e) {}
         }
-        onDone();
+        renderMergedTrending();
       });
     });
   }
@@ -626,24 +525,17 @@
 
     function finishOne() {
       doneCount++;
-      const seen = new Set();
-      const merged = [];
-      itunesResults.concat(audiusResults).forEach(t => {
-        if (t && t.id && !seen.has(t.id)) {
-          seen.add(t.id);
-          merged.push(t);
-        }
-      });
-      onlineTracks = merged;
+      const combined = itunesResults.concat(audiusResults);
+      onlineTracks = combined;
       if (doneCount < 2) {
-        if (merged.length > 0) {
-          setOnlineStatus('Found ' + merged.length + ' tracks (India first)', 'load');
+        if (combined.length > 0) {
+          setOnlineStatus('Found ' + combined.length + ' tracks (India first)', 'load');
           renderOnlineList();
         }
         return;
       }
-      if (merged.length > 0) {
-        setOnlineStatus('Found ' + merged.length + ' tracks (iTunes IN + Audius)', 'ok');
+      if (combined.length > 0) {
+        setOnlineStatus('Found ' + combined.length + ' tracks (iTunes IN + Audius)', 'ok');
         renderOnlineList();
       } else {
         setOnlineStatus('No tracks found', 'off');
@@ -651,7 +543,7 @@
       }
     }
 
-    const itunesUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=50';
+    const itunesUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=25';
     nativeGetJson(itunesUrl, res => {
       if (res.ok && res.body) {
         try { itunesResults = normalizeITunesTracks(JSON.parse(res.body).results); } catch (e) {}
@@ -661,7 +553,7 @@
 
     resolveAudiusHost(host => {
       if (!host) { finishOne(); return; }
-      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=20';
+      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=15';
       nativeGetJson(url, res => {
         if (res.ok && res.body) {
           try { audiusResults = normalizeAudiusTracks(JSON.parse(res.body).data, host); } catch (e) {}
@@ -714,10 +606,7 @@
       return;
     }
     const favSet = new Set(favs);
-    const moreBtn = (onlineTracks.length >= 40) ? '<button class="btn-pill btn-glass" id="btnLoadMoreIndia" style="width:100%;margin-top:10px">Load More Indian Songs</button>' : '';
-    host.innerHTML = onlineTracks.map(s => renderOnlineCardHtml(s, favSet)).join('') + moreBtn;
-    const mb = document.getElementById('btnLoadMoreIndia');
-    if (mb) mb.onclick = () => fetchAudiusTrending(0, true);
+    host.innerHTML = onlineTracks.map(s => renderOnlineCardHtml(s, favSet)).join('');
     wireOnlineCards(host, onlineTracks);
   }
 
@@ -1299,7 +1188,7 @@
     c.onclick = () => {
       prefs.theme = c.dataset.theme;
       prefs.primary = ''; prefs.secondary = ''; prefs.glow = '';
-      prefs.alpha = (prefs.theme === 'midnight' || prefs.theme === 'gold' || prefs.theme === 'cyber' || prefs.theme === 'sunset') ? 12 : 48;
+      prefs.alpha = (prefs.theme === 'midnight' || prefs.theme === 'gold') ? 12 : 48;
       applyPrefs();
     };
   });
@@ -1391,14 +1280,3 @@
   loadSongs();
   runSplash();
 })();
-
-
-/* MS_PERM_AUTO_HOOK */
-document.addEventListener('DOMContentLoaded', function(){
-  try {
-    var b = window.AndroidPlayer;
-    if (b && typeof b.hasPermission === 'function' && !b.hasPermission() && typeof b.requestPermission === 'function') {
-      setTimeout(function(){ try { b.requestPermission(); } catch(_){} }, 800);
-    }
-  } catch(_) {}
-});
