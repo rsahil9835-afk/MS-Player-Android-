@@ -229,6 +229,7 @@ public class MainActivity extends Activity {
             if (afd == null) return null;
 
             long total = afd.getLength();
+            if (total <= 0) total = afd.getParcelFileDescriptor().getStatSize();
             long start = 0;
             long end = total > 0 ? total - 1 : -1;
             int status = 200;
@@ -279,6 +280,9 @@ public class MainActivity extends Activity {
             Map<String, String> headers = new HashMap<>();
             headers.put("Accept-Ranges", "bytes");
             headers.put("Cache-Control", "no-cache");
+            headers.put("Access-Control-Allow-Origin", "*");
+            headers.put("Access-Control-Allow-Headers", "Range");
+            headers.put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges");
 
             if (length > 0) {
                 headers.put("Content-Length", String.valueOf(length));
