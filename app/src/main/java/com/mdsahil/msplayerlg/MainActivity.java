@@ -1424,7 +1424,7 @@ public class MainActivity extends Activity {
         public void setBass(int strength) {
             savedBass = Math.max(0, Math.min(1000, strength));
             runOnUiThread(() -> {
-                try { if (bassBoost != null && bassBoost.getStrengthSupported()) bassBoost.setStrength((short) savedBass); } catch (Throwable ignored) {}
+                try { if (bassBoost != null && bassBoost.getStrengthSupported()) bassBoost.setStrength((short) Math.min(650, savedBass)); } catch (Throwable ignored) {}
             });
         }
 
