@@ -35,7 +35,9 @@
     midnight: ['#080716', false],
     aqua: ['#e6f4f7', true],
     rose: ['#f6ecf1', true],
-    gold: ['#0c0a09', false]
+    gold: ['#0c0a09', false],
+    cyber: ['#070b18', false],
+    sunset: ['#180c14', false]
   };
 
   const EQ_PRESETS = {
@@ -454,7 +456,7 @@
 
   function fetchAudiusTrending(retryCount) {
     retryCount = retryCount || 0;
-    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Hits + Trending' : ('India & ' + activeGenre);
+    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Top + Phonk' : ('India & ' + activeGenre);
     setOnlineStatus('Loading Indian songs first...', 'load');
 
     let indiaTracks = [];
@@ -465,7 +467,7 @@
       done++;
       onlineTracks = indiaTracks.concat(audiusList);
       if (onlineTracks.length > 0) {
-        setOnlineStatus('India First · ' + onlineTracks.length + ' tracks ready', 'ok');
+        setOnlineStatus('India + Phonk · ' + onlineTracks.length + ' tracks ready', 'ok');
         renderOnlineList();
       } else if (done >= 2) {
         setOnlineStatus('Server slow — Refresh try karein', 'off');
@@ -473,7 +475,7 @@
       }
     }
 
-    const qIndia = activeGenre === 'All' ? 'arijit bollywood hindi punjabi hits' : (activeGenre + ' hindi india');
+    const qIndia = activeGenre === 'All' ? 'india top hits bollywood phonk' : (activeGenre + ' india phonk');
     const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(qIndia) + '&country=IN&media=music&entity=song&limit=25';
     nativeGetJson(inUrl, res => {
       if (res.ok && res.body) {
@@ -1188,7 +1190,7 @@
     c.onclick = () => {
       prefs.theme = c.dataset.theme;
       prefs.primary = ''; prefs.secondary = ''; prefs.glow = '';
-      prefs.alpha = (prefs.theme === 'midnight' || prefs.theme === 'gold') ? 12 : 48;
+      prefs.alpha = (prefs.theme === 'midnight' || prefs.theme === 'gold' || prefs.theme === 'cyber' || prefs.theme === 'sunset') ? 12 : 48;
       applyPrefs();
     };
   });
