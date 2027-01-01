@@ -456,43 +456,73 @@
 
   function fetchAudiusTrending(retryCount) {
     retryCount = retryCount || 0;
-    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Top + Phonk' : ('India & ' + activeGenre);
-    setOnlineStatus('Loading Indian songs first...', 'load');
+    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Top 100+ & Phonk' : ('India 100+ · ' + activeGenre);
+    setOnlineStatus('Loading 100+ Indian songs...', 'load');
 
-    let indiaTracks = [];
+    const queries = activeGenre === 'All'
+      ? [
+          'bollywood hindi hits',
+          'arijit singh hindi songs',
+          'punjabi hits sidhu diljit',
+          'bhojpuri south indian songs',
+          'indian phonk lofi remix'
+        ]
+      : [
+          activeGenre + ' hindi india',
+          activeGenre + ' bollywood',
+          activeGenre + ' punjabi',
+          activeGenre + ' phonk'
+        ];
+
+    const seen = new Set();
+    const indiaPool = [];
     let audiusList = [];
     let done = 0;
+    const totalCalls = queries.length + 1;
 
-    function renderMergedTrending() {
+    function pushUnique(list) {
+      if (!Array.isArray(list)) return;
+      list.forEach(t => {
+        if (t && t.id && !seen.has(t.id)) {
+          seen.add(t.id);
+          indiaPool.push(t);
+        }
+      });
+    }
+
+    function onDone() {
       done++;
-      onlineTracks = indiaTracks.concat(audiusList);
+      const audiusUnique = audiusList.filter(t => t && t.id && !seen.has(t.id));
+      onlineTracks = indiaPool.concat(audiusUnique);
       if (onlineTracks.length > 0) {
-        setOnlineStatus('India + Phonk · ' + onlineTracks.length + ' tracks ready', 'ok');
+        const mode = done < totalCalls ? 'load' : 'ok';
+        setOnlineStatus('India First · ' + onlineTracks.length + ' tracks', mode);
         renderOnlineList();
-      } else if (done >= 2) {
+      } else if (done >= totalCalls) {
         setOnlineStatus('Server slow — Refresh try karein', 'off');
         renderOnlineList('Tracks load nahi hue. Refresh dabayein.');
       }
     }
 
-    const qIndia = activeGenre === 'All' ? 'india top hits bollywood phonk' : (activeGenre + ' india phonk');
-    const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(qIndia) + '&country=IN&media=music&entity=song&limit=25';
-    nativeGetJson(inUrl, res => {
-      if (res.ok && res.body) {
-        try { indiaTracks = normalizeITunesTracks(JSON.parse(res.body).results); } catch (e) {}
-      }
-      renderMergedTrending();
+    queries.forEach(q => {
+      const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=40';
+      nativeGetJson(inUrl, res => {
+        if (res.ok && res.body) {
+          try { pushUnique(normalizeITunesTracks(JSON.parse(res.body).results)); } catch (e) {}
+        }
+        onDone();
+      });
     });
 
     resolveAudiusHost(host => {
-      if (!host) { renderMergedTrending(); return; }
-      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=20';
+      if (!host) { onDone(); return; }
+      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=25';
       if (activeGenre && activeGenre !== 'All') url += '&genre=' + encodeURIComponent(activeGenre);
       nativeGetJson(url, res => {
         if (res.ok && res.body) {
           try { audiusList = normalizeAudiusTracks(JSON.parse(res.body).data, host); } catch (e) {}
         }
-        renderMergedTrending();
+        onDone();
       });
     });
   }
@@ -527,17 +557,24 @@
 
     function finishOne() {
       doneCount++;
-      const combined = itunesResults.concat(audiusResults);
-      onlineTracks = combined;
+      const seen = new Set();
+      const merged = [];
+      itunesResults.concat(audiusResults).forEach(t => {
+        if (t && t.id && !seen.has(t.id)) {
+          seen.add(t.id);
+          merged.push(t);
+        }
+      });
+      onlineTracks = merged;
       if (doneCount < 2) {
-        if (combined.length > 0) {
-          setOnlineStatus('Found ' + combined.length + ' tracks (India first)', 'load');
+        if (merged.length > 0) {
+          setOnlineStatus('Found ' + merged.length + ' tracks (India first)', 'load');
           renderOnlineList();
         }
         return;
       }
-      if (combined.length > 0) {
-        setOnlineStatus('Found ' + combined.length + ' tracks (iTunes IN + Audius)', 'ok');
+      if (merged.length > 0) {
+        setOnlineStatus('Found ' + merged.length + ' tracks (iTunes IN + Audius)', 'ok');
         renderOnlineList();
       } else {
         setOnlineStatus('No tracks found', 'off');
@@ -545,7 +582,7 @@
       }
     }
 
-    const itunesUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=25';
+    const itunesUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=50';
     nativeGetJson(itunesUrl, res => {
       if (res.ok && res.body) {
         try { itunesResults = normalizeITunesTracks(JSON.parse(res.body).results); } catch (e) {}
@@ -555,7 +592,7 @@
 
     resolveAudiusHost(host => {
       if (!host) { finishOne(); return; }
-      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=15';
+      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=20';
       nativeGetJson(url, res => {
         if (res.ok && res.body) {
           try { audiusResults = normalizeAudiusTracks(JSON.parse(res.body).data, host); } catch (e) {}
