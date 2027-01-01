@@ -454,36 +454,43 @@
 
   function fetchAudiusTrending(retryCount) {
     retryCount = retryCount || 0;
-    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'Trending Now' : ('Trending · ' + activeGenre);
+    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Hits + Trending' : ('India & ' + activeGenre);
+    setOnlineStatus('Loading Indian songs first...', 'load');
+
+    let indiaTracks = [];
+    let audiusList = [];
+    let done = 0;
+
+    function renderMergedTrending() {
+      done++;
+      onlineTracks = indiaTracks.concat(audiusList);
+      if (onlineTracks.length > 0) {
+        setOnlineStatus('India First · ' + onlineTracks.length + ' tracks ready', 'ok');
+        renderOnlineList();
+      } else if (done >= 2) {
+        setOnlineStatus('Server slow — Refresh try karein', 'off');
+        renderOnlineList('Tracks load nahi hue. Refresh dabayein.');
+      }
+    }
+
+    const qIndia = activeGenre === 'All' ? 'arijit bollywood hindi punjabi hits' : (activeGenre + ' hindi india');
+    const inUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(qIndia) + '&country=IN&media=music&entity=song&limit=25';
+    nativeGetJson(inUrl, res => {
+      if (res.ok && res.body) {
+        try { indiaTracks = normalizeITunesTracks(JSON.parse(res.body).results); } catch (e) {}
+      }
+      renderMergedTrending();
+    });
+
     resolveAudiusHost(host => {
-      if (!host) {
-        onlineTracks = [];
-        renderOnlineList('Internet connection on karke Refresh dabayein.');
-        return;
-      }
-      setOnlineStatus('Loading free tracks...', 'load');
-      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=25';
-      if (activeGenre && activeGenre !== 'All') {
-        url += '&genre=' + encodeURIComponent(activeGenre);
-      }
+      if (!host) { renderMergedTrending(); return; }
+      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=20';
+      if (activeGenre && activeGenre !== 'All') url += '&genre=' + encodeURIComponent(activeGenre);
       nativeGetJson(url, res => {
         if (res.ok && res.body) {
-          try {
-            const parsed = JSON.parse(res.body);
-            onlineTracks = normalizeAudiusTracks(parsed.data, host);
-            setOnlineStatus('Online · ' + onlineTracks.length + ' free tracks ready', 'ok');
-            renderOnlineList();
-            return;
-          } catch (e) {}
+          try { audiusList = normalizeAudiusTracks(JSON.parse(res.body).data, host); } catch (e) {}
         }
-        if (retryCount < 2) {
-          audiusHost = AUDIUS_FALLBACK_HOSTS[audiusHostIndex % AUDIUS_FALLBACK_HOSTS.length];
-          audiusHostIndex++;
-          fetchAudiusTrending(retryCount + 1);
-          return;
-        }
-        setOnlineStatus('Online server slow hai — Cloud MP3 ya retry try karein', 'off');
-        renderOnlineList('Server se tracks load nahi hue. Refresh dabakar dubara try karein.');
+        renderMergedTrending();
       });
     });
   }
@@ -491,39 +498,67 @@
   function normalizeITunesTracks(results) {
     if (!Array.isArray(results)) return [];
     return results.filter(t => t && t.previewUrl).map(t => ({
-      id: "itunes_" + t.trackId,
-      title: String(t.trackName || "Untitled"),
-      artist: String(t.artistName || "Unknown Artist"),
-      album: String(t.collectionName || "iTunes India"),
+      id: 'itunes_' + t.trackId,
+      title: String(t.trackName || 'Untitled'),
+      artist: String(t.artistName || 'Unknown Artist'),
+      album: String(t.collectionName || 'iTunes India'),
       duration: t.trackTimeMillis || 30000,
+      fmt: '30S',
       streamUrl: t.previewUrl,
       downloadUrl: t.previewUrl,
       downloadable: true,
-      artUrl: String(t.artworkUrl100 || "").replace("100x100bb", "600x600bb"),
-      source: "online",
-      provider: "itunes"
+      artUrl: String(t.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
+      source: 'online',
+      provider: 'itunes'
     }));
   }
+
   function searchAudius(query) {
     const q = String(query || '').trim();
     if (!q) { fetchAudiusTrending(); return; }
-    document.getElementById('onlineListLabel').textContent = 'Search: ' + q;
+    document.getElementById('onlineListLabel').textContent = 'India + Search: ' + q;
+    setOnlineStatus('Searching India first "' + q + '"...', 'load');
+
+    let itunesResults = [];
+    let audiusResults = [];
+    let doneCount = 0;
+
+    function finishOne() {
+      doneCount++;
+      const combined = itunesResults.concat(audiusResults);
+      onlineTracks = combined;
+      if (doneCount < 2) {
+        if (combined.length > 0) {
+          setOnlineStatus('Found ' + combined.length + ' tracks (India first)', 'load');
+          renderOnlineList();
+        }
+        return;
+      }
+      if (combined.length > 0) {
+        setOnlineStatus('Found ' + combined.length + ' tracks (iTunes IN + Audius)', 'ok');
+        renderOnlineList();
+      } else {
+        setOnlineStatus('No tracks found', 'off');
+        renderOnlineList('Is naam ka koi track nahi mila.');
+      }
+    }
+
+    const itunesUrl = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) + '&country=IN&media=music&entity=song&limit=25';
+    nativeGetJson(itunesUrl, res => {
+      if (res.ok && res.body) {
+        try { itunesResults = normalizeITunesTracks(JSON.parse(res.body).results); } catch (e) {}
+      }
+      finishOne();
+    });
+
     resolveAudiusHost(host => {
-      if (!host) { renderOnlineList('Internet off hai.'); return; }
-      setOnlineStatus('Searching "' + q + '"...', 'load');
-      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=25';
+      if (!host) { finishOne(); return; }
+      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=15';
       nativeGetJson(url, res => {
         if (res.ok && res.body) {
-          try {
-            const parsed = JSON.parse(res.body);
-            onlineTracks = normalizeAudiusTracks(parsed.data, host);
-            setOnlineStatus('Found ' + onlineTracks.length + ' tracks', 'ok');
-            renderOnlineList(onlineTracks.length ? '' : 'Is naam ka koi free track nahi mila. Commercial film songs ke bajay remix/indie/artist naam try karein.');
-            return;
-          } catch (e) {}
+          try { audiusResults = normalizeAudiusTracks(JSON.parse(res.body).data, host); } catch (e) {}
         }
-        setOnlineStatus('Search failed — Refresh try karein', 'off');
-        renderOnlineList('Search load nahi ho paya.');
+        finishOne();
       });
     });
   }
