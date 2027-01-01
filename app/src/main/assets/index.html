@@ -388,5 +388,32 @@
   setInterval(hideSplash, 1200);
   setTimeout(function(){ clearInterval(this); }, 10000);
 })();</script>
+<script id="ms_touch_fix">(function(){
+  var tries = 0;
+  function unlock(){
+    try{
+      document.documentElement.style.setProperty("pointer-events","auto","important");
+      document.body.style.setProperty("pointer-events","auto","important");
+      var els = document.querySelectorAll("*");
+      for(var i=0;i<els.length;i++){
+        var el = els[i];
+        if(el.id === "ms_touch_fix") continue;
+        var cs = getComputedStyle(el);
+        var pos = cs.position;
+        var op = parseFloat(cs.opacity || "1");
+        var r = el.getBoundingClientRect();
+        var full = (r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9);
+        if((pos === "fixed" || pos === "absolute") && full && (op <= 0.05 || cs.visibility === "hidden" || cs.display === "none")){
+          el.style.setProperty("display","none","important");
+          el.style.setProperty("pointer-events","none","important");
+        }
+      }
+    }catch(_){}
+    if(++tries >= 8 && window.__msTouchTimer){ clearInterval(window.__msTouchTimer); }
+  }
+  document.addEventListener("DOMContentLoaded", function(){ setTimeout(unlock, 200); });
+  window.addEventListener("load", function(){ setTimeout(unlock, 300); });
+  window.__msTouchTimer = setInterval(unlock, 1000);
+})();</script>
 </body>
 </html>
