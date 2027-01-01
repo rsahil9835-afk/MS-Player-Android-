@@ -137,46 +137,6 @@ body.theme-gold {
 body.font-modern { --font-main: 'MSLato', system-ui, sans-serif; --font-weight-body: 400; }
 body.font-minimal { --font-main: 'MSLato', sans-serif-light, sans-serif; --font-weight-body: 300; }
 body.font-serif { --font-main: 'MSSerif', Georgia, serif; --font-weight-body: 400; }
-
-body.theme-cyber {
-  --bg: #070b18;
-  --bg-2: #121933;
-  --ink: #eef9ff;
-  --muted: #93a8c9;
-  --primary: #00e5ff;
-  --primary-rgb: 0, 229, 255;
-  --secondary: #b56bff;
-  --secondary-rgb: 181, 107, 255;
-  --glow: #38f2ff;
-  --glow-rgb: 56, 242, 255;
-  --peach-rgb: 255, 92, 184;
-  --sky-rgb: 0, 229, 255;
-  --glass-rgb: 235, 248, 255;
-  --glass-a: 0.13;
-  --line-a: 0.28;
-  --shadow: rgba(0, 0, 0, 0.56);
-}
-body.theme-sunset {
-  --bg: #180c14;
-  --bg-2: #2b131d;
-  --ink: #fff4ee;
-  --muted: #d1a99f;
-  --primary: #ff6b6b;
-  --primary-rgb: 255, 107, 107;
-  --secondary: #ffb347;
-  --secondary-rgb: 255, 179, 71;
-  --glow: #ff8e6e;
-  --glow-rgb: 255, 142, 110;
-  --peach-rgb: 255, 154, 118;
-  --sky-rgb: 255, 206, 128;
-  --glass-rgb: 255, 242, 236;
-  --glass-a: 0.14;
-  --line-a: 0.28;
-  --shadow: rgba(0, 0, 0, 0.52);
-}
-body.font-display { --font-main: 'MSSerif', 'sans-serif-condensed', Georgia, serif; --font-weight-body: 700; letter-spacing: 0.01em; }
-body.font-mono { --font-main: 'monospace', 'MSLato', sans-serif; --font-weight-body: 400; letter-spacing: -0.01em; }
-
 body.font-tech { --font-main: 'sans-serif-condensed', 'MSLato', sans-serif; --font-weight-body: 400; letter-spacing: 0.015em; }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -796,7 +756,3 @@ body.theme-midnight .dl-btn.saved, body.theme-gold .dl-btn.saved { color: #86efa
   color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.45);
 }
 body.theme-midnight .live-pill, body.theme-gold .live-pill { color: #fca5a5; }
-
-
-/* MS_TOUCH_FIX */
-html,body,#app,.app,.main-view,.content,.nav,.bottom-nav,button,a,input{pointer-events:auto !important;touch-action:manipulation !important;}
