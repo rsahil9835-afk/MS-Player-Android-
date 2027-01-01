@@ -454,19 +454,20 @@
     });
   }
 
-  function fetchAudiusTrending(retryCount) {
+  function fetchAudiusTrending(retryCount, appendMode) {
+    appendMode = Boolean(appendMode);
     retryCount = retryCount || 0;
     document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'India Top 100+ & Phonk' : ('India 100+ · ' + activeGenre);
     setOnlineStatus('Loading 100+ Indian songs...', 'load');
 
+    const baseQueries = [
+          'bollywood hindi hits', 'arijit singh hindi songs', 'punjabi hits sidhu diljit',
+          'bhojpuri south indian songs', 'indian phonk lofi remix', 'shreya ghoshal songs',
+          'atif aslam hindi hits', 'badshah honey singh rap', 'tamil telugu hits',
+          'marathi gujarati songs', 'bhakti hindi bhajan', '90s bollywood evergreen'
+        ];
     const queries = activeGenre === 'All'
-      ? [
-          'bollywood hindi hits',
-          'arijit singh hindi songs',
-          'punjabi hits sidhu diljit',
-          'bhojpuri south indian songs',
-          'indian phonk lofi remix'
-        ]
+      ? (appendMode ? baseQueries.slice(5) : baseQueries.slice(0, 6))
       : [
           activeGenre + ' hindi india',
           activeGenre + ' bollywood',
@@ -474,8 +475,8 @@
           activeGenre + ' phonk'
         ];
 
-    const seen = new Set();
-    const indiaPool = [];
+    const seen = new Set(appendMode ? onlineTracks.map(t => t && t.id).filter(Boolean) : []);
+    const indiaPool = appendMode ? onlineTracks.filter(t => t && t.provider === 'itunes') : [];
     let audiusList = [];
     let done = 0;
     const totalCalls = queries.length + 1;
@@ -645,7 +646,10 @@
       return;
     }
     const favSet = new Set(favs);
-    host.innerHTML = onlineTracks.map(s => renderOnlineCardHtml(s, favSet)).join('');
+    const moreBtn = (onlineTracks.length >= 40) ? '<button class="btn-pill btn-glass" id="btnLoadMoreIndia" style="width:100%;margin-top:10px">Load More Indian Songs</button>' : '';
+    host.innerHTML = onlineTracks.map(s => renderOnlineCardHtml(s, favSet)).join('') + moreBtn;
+    const mb = document.getElementById('btnLoadMoreIndia');
+    if (mb) mb.onclick = () => fetchAudiusTrending(0, true);
     wireOnlineCards(host, onlineTracks);
   }
 
