@@ -388,32 +388,32 @@
   setInterval(hideSplash, 1200);
   setTimeout(function(){ clearInterval(this); }, 10000);
 })();</script>
+
 <script id="ms_touch_fix">(function(){
-  var tries = 0;
-  function unlock(){
+  function forceTouch(){
     try{
       document.documentElement.style.setProperty("pointer-events","auto","important");
       document.body.style.setProperty("pointer-events","auto","important");
-      var els = document.querySelectorAll("*");
-      for(var i=0;i<els.length;i++){
-        var el = els[i];
+      var all = document.querySelectorAll("*");
+      for(var i=0;i<all.length;i++){
+        var el = all[i];
         if(el.id === "ms_touch_fix") continue;
         var cs = getComputedStyle(el);
-        var pos = cs.position;
-        var op = parseFloat(cs.opacity || "1");
         var r = el.getBoundingClientRect();
-        var full = (r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9);
-        if((pos === "fixed" || pos === "absolute") && full && (op <= 0.05 || cs.visibility === "hidden" || cs.display === "none")){
-          el.style.setProperty("display","none","important");
+        var big = (r.width >= window.innerWidth * 0.85 && r.height >= window.innerHeight * 0.85);
+        var pe = cs.pointerEvents;
+        var op = parseFloat(cs.opacity || "1");
+        if(big && (pe === "none" || op <= 0.05 || cs.display === "none" || cs.visibility === "hidden")){
           el.style.setProperty("pointer-events","none","important");
+          if(op <= 0.05) el.style.setProperty("display","none","important");
         }
       }
     }catch(_){}
-    if(++tries >= 8 && window.__msTouchTimer){ clearInterval(window.__msTouchTimer); }
   }
-  document.addEventListener("DOMContentLoaded", function(){ setTimeout(unlock, 200); });
-  window.addEventListener("load", function(){ setTimeout(unlock, 300); });
-  window.__msTouchTimer = setInterval(unlock, 1000);
+  document.addEventListener("DOMContentLoaded", forceTouch);
+  window.addEventListener("load", forceTouch);
+  setTimeout(forceTouch, 400);
+  setTimeout(forceTouch, 1500);
 })();</script>
 </body>
 </html>
