@@ -488,6 +488,22 @@
     });
   }
 
+  function normalizeITunesTracks(results) {
+    if (!Array.isArray(results)) return [];
+    return results.filter(t => t && t.previewUrl).map(t => ({
+      id: "itunes_" + t.trackId,
+      title: String(t.trackName || "Untitled"),
+      artist: String(t.artistName || "Unknown Artist"),
+      album: String(t.collectionName || "iTunes India"),
+      duration: t.trackTimeMillis || 30000,
+      streamUrl: t.previewUrl,
+      downloadUrl: t.previewUrl,
+      downloadable: true,
+      artUrl: String(t.artworkUrl100 || "").replace("100x100bb", "600x600bb"),
+      source: "online",
+      provider: "itunes"
+    }));
+  }
   function searchAudius(query) {
     const q = String(query || '').trim();
     if (!q) { fetchAudiusTrending(); return; }
