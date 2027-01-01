@@ -598,6 +598,19 @@ public class MainActivity extends Activity {
         if (virtualizer != null) { try { virtualizer.release(); } catch (Throwable ignored) {} virtualizer = null; }
     }
 
+    private void applyFxHeadroom() {
+        if (player == null) return;
+        try {
+            if (!fxEnabled) { player.setVolume(1.0f, 1.0f); return; }
+            int m = 0;
+            for (int b : savedBands) if (b > m) m = b;
+            float bd = (Math.min(650, Math.max(0, savedBass)) / 650.0f) * 3.5f;
+            float td = Math.min(11.0f, (Math.min(900, m) / 100.0f) + bd);
+            float v = Math.max(0.45f, Math.min(0.95f, (float) Math.pow(10.0, (-td * 0.65) / 20.0)));
+            player.setVolume(v, v);
+        } catch (Throwable ignored) {}
+    }
+
     private void attachAudioFx(int sessionId) {
         releaseAudioFx();
         if (sessionId <= 0) return;
@@ -616,7 +629,7 @@ public class MainActivity extends Activity {
                 savedBands = next;
             }
             for (short i = 0; i < cachedBandCount; i++) {
-                short lvl = (short) Math.max(cachedMinMB, Math.min(cachedMaxMB, savedBands[i]));
+                short lvl = (short) Math.max(cachedMinMB, Math.min(Math.min(cachedMaxMB, 900), savedBands[i]));
                 equalizer.setBandLevel(i, lvl);
             }
             equalizer.setEnabled(fxEnabled);
@@ -625,7 +638,7 @@ public class MainActivity extends Activity {
         try {
             bassBoost = new BassBoost(0, sessionId);
             if (bassBoost.getStrengthSupported()) {
-                bassBoost.setStrength((short) Math.max(0, Math.min(1000, savedBass)));
+                bassBoost.setStrength((short) Math.max(0, Math.min(650, savedBass)));
             }
             bassBoost.setEnabled(fxEnabled);
         } catch (Throwable ignored) { bassBoost = null; }
@@ -637,6 +650,7 @@ public class MainActivity extends Activity {
             }
             virtualizer.setEnabled(fxEnabled);
         } catch (Throwable ignored) { virtualizer = null; }
+        applyFxHeadroom();
     }
 
     private void applySpeedIfPlaying() {
@@ -1399,7 +1413,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 try {
                     if (equalizer != null && band >= 0 && band < equalizer.getNumberOfBands()) {
-                        short clamped = (short) Math.max(cachedMinMB, Math.min(cachedMaxMB, levelMB));
+                        short clamped = (short) Math.max(cachedMinMB, Math.min(Math.min(cachedMaxMB, 900), levelMB));
                         equalizer.setBandLevel((short) band, clamped);
                     }
                 } catch (Throwable ignored) {}
