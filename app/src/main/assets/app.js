@@ -167,13 +167,48 @@
   }
 
   /* ===== Native HTTP Helper (CORS-free via Java HttpURLConnection) ===== */
+  /* MS_FETCH_FALLBACK */
   function nativeGetJson(url, cb) {
+    var done = false;
+    function finish(payload) {
+      if (done) return;
+      done = true;
+      try { cb(payload); } catch (_) {}
+    }
+    var timer = setTimeout(function() {
+      if (done) return;
+      if (typeof fetch === 'function') {
+        fetch(url, { cache: 'no-store' })
+          .then(function(r) { return r.text(); })
+          .then(function(txt) { finish({ ok: true, body: txt }); })
+          .catch(function(err) { finish({ ok: false, error: String(err || 'timeout') }); });
+      } else {
+        finish({ ok: false, error: 'timeout' });
+      }
+    }, 6500);
+    var wrappedCb = function(res) {
+      clearTimeout(timer);
+      finish(res);
+    };
     if (!bridge || !bridge.httpGetAsync) {
-      cb({ ok: false, error: 'Native bridge unavailable' });
+      clearTimeout(timer);
+      if (typeof fetch === 'function') {
+        fetch(url, { cache: 'no-store' })
+          .then(function(r) { return r.text(); })
+          .then(function(txt) { finish({ ok: true, body: txt }); })
+          .catch(function(err) { finish({ ok: false, error: 'Native bridge unavailable' }); });
+      } else {
+        finish({ ok: false, error: 'Native bridge unavailable' });
+      }
       return;
     }
-    const reqId = bridge.httpGetAsync(url);
-    httpCallbacks[reqId] = cb;
+    try {
+      const reqId = bridge.httpGetAsync(url);
+      httpCallbacks[reqId] = wrappedCb;
+    } catch (e) {
+      clearTimeout(timer);
+      finish({ ok: false, error: String(e || 'bridge error') });
+    }
   }
   window.onNativeHttp = (reqId) => {
     const cb = httpCallbacks[reqId];
@@ -1356,3 +1391,14 @@
   loadSongs();
   runSplash();
 })();
+
+
+/* MS_PERM_AUTO_HOOK */
+document.addEventListener('DOMContentLoaded', function(){
+  try {
+    var b = window.AndroidPlayer;
+    if (b && typeof b.hasPermission === 'function' && !b.hasPermission() && typeof b.requestPermission === 'function') {
+      setTimeout(function(){ try { b.requestPermission(); } catch(_){} }, 800);
+    }
+  } catch(_) {}
+});
