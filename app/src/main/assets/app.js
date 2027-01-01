@@ -1,11 +1,21 @@
 (() => {
   const bridge = window.AndroidPlayer || null;
+  const APP_NAME = 'MSPlayer';
+  const AUDIUS_FALLBACK_HOSTS = [
+    'https://discoveryprovider.audius.co',
+    'https://discoveryprovider2.audius.co',
+    'https://discoveryprovider3.audius.co'
+  ];
+  const GENRES = ['All', 'Electronic', 'Hip-Hop/Rap', 'Pop', 'Lo-Fi', 'Rock', 'R&B/Soul', 'Ambient'];
+
   const K = {
     favs: 'ms_lg_v8_favs',
     recent: 'ms_lg_v8_recent',
     lists: 'ms_lg_v8_lists',
     prefs: 'ms_lg_v81_prefs',
-    eq: 'ms_lg_v8_eq'
+    eq: 'ms_lg_v8_eq',
+    cloud: 'ms_lg_v82_cloud',
+    jsonUrl: 'ms_lg_v82_jsonurl'
   };
 
   const DEFAULT_PREFS = {
@@ -39,14 +49,29 @@
     Club:      [720, 480, -120, 220, 420]
   };
 
-  let songs = [];
+  let localSongs = [];
+  let savedDownloads = [];
+  let onlineTracks = [];
+  let cloudTracks = readJson(K.cloud, []);
+  let activeQueue = [];
+  let currentTrack = null;
   let currentId = '';
   let currentTab = 'lib';
+  let prevTab = 'lib';
   let libSub = 'all';
+  let onlineSub = 'discover';
+  let activeGenre = 'All';
   let activePlaylist = '';
+  let audiusHost = '';
+  let audiusHostIndex = 0;
+  let dlProgressMap = {};
+  let httpCallbacks = {};
+
   let isPlaying = false;
+  let isBuffering = false;
+  let isLive = false;
   let shuffleOn = false;
-  let repeatMode = 0; // 0=off, 1=all, 2=one
+  let repeatMode = 0;
   let seeking = false;
   let speedIdx = 1;
   const SPEEDS = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -84,7 +109,33 @@
     const s = Math.floor(ms / 1000);
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   }
-  function artUrl(id) { return 'https://msart.local/art?id=' + encodeURIComponent(id); }
+  function fmtBytes(b) {
+    b = Number(b) || 0;
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(0) + ' KB';
+    return (b / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+  function getTrackArt(track) {
+    if (!track) return '';
+    if (track.source === 'local') return 'https://msart.local/art?id=' + encodeURIComponent(track.id);
+    if (track.source === 'download' && track.hasLocalArt) return 'https://msart.local/offart?id=' + encodeURIComponent(track.id);
+    if (track.artUrl) return track.artUrl;
+    return '';
+  }
+  function isDownloaded(id) {
+    return savedDownloads.some(d => d.id === id);
+  }
+  function getAllOfflineTracks() {
+    const seen = new Set();
+    const out = [];
+    savedDownloads.forEach(d => {
+      if (!seen.has(d.id)) { seen.add(d.id); out.push(d); }
+    });
+    localSongs.forEach(s => {
+      if (!seen.has(s.id)) { seen.add(s.id); out.push(s); }
+    });
+    return out;
+  }
 
   let toastTimer = null;
   function toast(msg) {
@@ -92,8 +143,26 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2100);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
   }
+
+  /* ===== Native HTTP Helper (CORS-free via Java HttpURLConnection) ===== */
+  function nativeGetJson(url, cb) {
+    if (!bridge || !bridge.httpGetAsync) {
+      cb({ ok: false, error: 'Native bridge unavailable' });
+      return;
+    }
+    const reqId = bridge.httpGetAsync(url);
+    httpCallbacks[reqId] = cb;
+  }
+  window.onNativeHttp = (reqId) => {
+    const cb = httpCallbacks[reqId];
+    delete httpCallbacks[reqId];
+    if (!cb || !bridge || !bridge.takeHttpResult) return;
+    let res = { ok: false, error: 'Empty response' };
+    try { res = JSON.parse(bridge.takeHttpResult(reqId) || '{}'); } catch (e) {}
+    cb(res);
+  };
 
   /* ===== Splash Opening Animation ===== */
   let splashTimer = null;
@@ -121,8 +190,7 @@
   function applyPrefs() {
     const safeBlur = Math.max(0, Math.min(16, Number(prefs.blur) || 0));
     prefs.blur = safeBlur;
-    const b = document.body;
-    b.className = 'theme-' + prefs.theme + ' font-' + prefs.font + (prefs.anim ? '' : ' anim-off');
+    document.body.className = 'theme-' + prefs.theme + ' font-' + prefs.font + (prefs.anim ? '' : ' anim-off');
     const r = document.documentElement.style;
     r.setProperty('--glass-a', (prefs.alpha / 100).toFixed(2));
     r.setProperty('--blur', safeBlur + 'px');
@@ -132,26 +200,19 @@
       r.setProperty('--primary', prefs.primary);
       const rgb = hexToRgbStr(prefs.primary);
       if (rgb) r.setProperty('--primary-rgb', rgb);
-    } else {
-      r.removeProperty('--primary');
-      r.removeProperty('--primary-rgb');
-    }
+    } else { r.removeProperty('--primary'); r.removeProperty('--primary-rgb'); }
+
     if (prefs.secondary) {
       r.setProperty('--secondary', prefs.secondary);
       const rgb = hexToRgbStr(prefs.secondary);
       if (rgb) r.setProperty('--secondary-rgb', rgb);
-    } else {
-      r.removeProperty('--secondary');
-      r.removeProperty('--secondary-rgb');
-    }
+    } else { r.removeProperty('--secondary'); r.removeProperty('--secondary-rgb'); }
+
     if (prefs.glow) {
       r.setProperty('--glow', prefs.glow);
       const rgb = hexToRgbStr(prefs.glow);
       if (rgb) r.setProperty('--glow-rgb', rgb);
-    } else {
-      r.removeProperty('--glow');
-      r.removeProperty('--glow-rgb');
-    }
+    } else { r.removeProperty('--glow'); r.removeProperty('--glow-rgb'); }
 
     document.getElementById('rangeAlpha').value = prefs.alpha;
     document.getElementById('valAlpha').textContent = prefs.alpha + '%';
@@ -169,29 +230,48 @@
     saveJson(K.prefs, prefs);
   }
 
-  /* ===== Songs & Library ===== */
+  /* ===== Load Local Songs & Saved Offline Downloads ===== */
+  function loadDownloads() {
+    if (bridge && bridge.getDownloads) {
+      try { savedDownloads = JSON.parse(bridge.getDownloads() || '[]'); } catch (e) { savedDownloads = []; }
+    }
+    const totalBytes = savedDownloads.reduce((sum, x) => sum + (Number(x.sizeBytes) || 0), 0);
+    document.getElementById('savedBadgeCount').textContent = savedDownloads.length + ' saved';
+    document.getElementById('storageUsedLabel').textContent = fmtBytes(totalBytes);
+    document.getElementById('storageMeta').textContent = savedDownloads.length + ' songs saved inside app for zero-data offline playback.';
+    updateCounts();
+  }
   function loadSongs() {
     if (bridge) {
       const ok = bridge.hasPermission ? bridge.hasPermission() : true;
       document.getElementById('permCard').style.display = ok ? 'none' : 'block';
-      try { songs = JSON.parse(bridge.getSongs() || '[]'); } catch (e) { songs = []; }
+      try { localSongs = JSON.parse(bridge.getSongs() || '[]'); } catch (e) { localSongs = []; }
     }
-    document.getElementById('songCount').textContent = songs.length + ' tracks · Offline';
+    loadDownloads();
     renderSongs();
   }
+  function updateCounts() {
+    document.getElementById('songCount').textContent = localSongs.length + ' local · ' + savedDownloads.length + ' saved';
+  }
 
+  /* ===== Library Filtering & Rendering ===== */
   function getFilteredSongs() {
-    let arr = songs.slice();
-    if (libSub === 'fav') {
+    let arr = [];
+    if (libSub === 'downloads') {
+      arr = savedDownloads.slice();
+    } else if (libSub === 'fav') {
+      const all = getAllOfflineTracks();
       const set = new Set(favs);
-      arr = arr.filter(s => set.has(s.id));
+      arr = all.filter(s => set.has(s.id));
     } else if (libSub === 'recent') {
-      const map = new Map(songs.map(s => [s.id, s]));
-      arr = recent.map(id => map.get(id)).filter(Boolean);
+      const map = new Map(getAllOfflineTracks().map(s => [s.id, s]));
+      arr = recent.map(id => map.get(id) || onlineTracks.find(t => t.id === id) || cloudTracks.find(t => t.id === id)).filter(Boolean);
     } else if (libSub === 'playlists') {
       if (!activePlaylist || !playlists[activePlaylist]) return [];
       const set = new Set(playlists[activePlaylist]);
-      arr = arr.filter(s => set.has(s.id));
+      arr = getAllOfflineTracks().filter(s => set.has(s.id));
+    } else {
+      arr = localSongs.slice();
     }
 
     const q = document.getElementById('searchInput').value.trim().toLowerCase();
@@ -232,123 +312,444 @@
     const list = document.getElementById('songList');
     renderPlaylistBar();
     const arr = getFilteredSongs();
-    const labels = { all: 'All Tracks', fav: 'Favorites', recent: 'Recently Played', playlists: activePlaylist || 'Playlists' };
+    const labels = {
+      all: 'Phone Songs',
+      downloads: 'Saved Offline',
+      fav: 'Favorites',
+      recent: 'Recently Played',
+      playlists: activePlaylist || 'Playlists'
+    };
     document.getElementById('subLabel').textContent = labels[libSub] + ' · ' + arr.length;
 
     if (!arr.length) {
-      list.innerHTML = '<div class="empty-msg glass">' + (libSub === 'fav' ? 'Koi favorite song nahi hai. Heart icon dabakar add karein.' : 'Koi track nahi mila.') + '</div>';
+      const msg = libSub === 'downloads'
+        ? 'Abhi koi online song download nahi hua. Online tab me jaakar save icon dabayein.'
+        : (libSub === 'fav' ? 'Koi favorite song nahi hai. Heart icon dabakar add karein.' : 'Koi track nahi mila.');
+      list.innerHTML = '<div class="empty-msg glass">' + msg + '</div>';
       return;
     }
 
     const favSet = new Set(favs);
-    list.innerHTML = arr.map(s => (
-      '<div class="song-card glass ' + (s.id === currentId ? 'playing' : '') + '" data-id="' + esc(s.id) + '">' +
-        '<div class="art-box">' +
-          '<span>&#9835;</span>' +
-          '<img loading="lazy" src="' + artUrl(s.id) + '" alt="" onerror="this.style.display=\'none\'">' +
-        '</div>' +
-        '<div class="s-meta">' +
-          '<div class="s-title">' + esc(s.title) + '</div>' +
-          '<div class="s-sub">' + esc(s.artist) + ' · ' + esc(s.fmt || 'AUDIO') + ' · ' + fmtTime(s.duration) + '</div>' +
-        '</div>' +
-        '<button class="icon-btn ' + (favSet.has(s.id) ? 'liked' : '') + '" data-fav="' + esc(s.id) + '">' + (favSet.has(s.id) ? '&#9829;' : '&#9825;') + '</button>' +
-        '<button class="icon-btn" data-pladd="' + esc(s.id) + '">&#8942;</button>' +
-      '</div>'
-    )).join('');
+    list.innerHTML = arr.map(s => {
+      const art = getTrackArt(s);
+      const isDl = s.source === 'download';
+      const badge = isDl ? '<span class="badge-mini saved">Offline</span>' : (s.source === 'online' || s.source === 'cloud' ? '<span class="badge-mini stream">Online</span>' : '');
+      const extraBtn = isDl
+        ? '<button class="icon-btn" data-deloff="' + esc(s.id) + '" title="Delete">&#10005;</button>'
+        : '<button class="icon-btn" data-pladd="' + esc(s.id) + '">&#8942;</button>';
+      const subText = isDl
+        ? esc(s.artist) + ' · ' + fmtBytes(s.sizeBytes) + (s.duration ? ' · ' + fmtTime(s.duration) : '')
+        : esc(s.artist) + ' · ' + esc(s.fmt || 'AUDIO') + (s.duration ? ' · ' + fmtTime(s.duration) : '');
+      return (
+        '<div class="song-card glass ' + (s.id === currentId ? 'playing' : '') + '" data-id="' + esc(s.id) + '">' +
+          '<div class="art-box">' +
+            '<span>&#9835;</span>' +
+            (art ? '<img loading="lazy" src="' + esc(art) + '" alt="" onerror="this.style.display=\'none\'">' : '') +
+          '</div>' +
+          '<div class="s-meta">' +
+            '<div class="s-title">' + esc(s.title) + badge + '</div>' +
+            '<div class="s-sub">' + subText + '</div>' +
+          '</div>' +
+          '<button class="icon-btn ' + (favSet.has(s.id) ? 'liked' : '') + '" data-fav="' + esc(s.id) + '">' + (favSet.has(s.id) ? '&#9829;' : '&#9825;') + '</button>' +
+          extraBtn +
+        '</div>'
+      );
+    }).join('');
 
     list.querySelectorAll('.song-card').forEach(card => {
       card.onclick = e => {
-        if (e.target.closest('[data-fav]') || e.target.closest('[data-pladd]')) return;
-        playSongById(card.dataset.id, true);
+        if (e.target.closest('[data-fav]') || e.target.closest('[data-pladd]') || e.target.closest('[data-deloff]')) return;
+        const tr = arr.find(x => x.id === card.dataset.id);
+        if (tr) { activeQueue = arr.slice(); playTrack(tr, true); }
       };
     });
-    list.querySelectorAll('[data-fav]').forEach(btn => {
-      btn.onclick = () => toggleFav(btn.dataset.fav);
-    });
-    list.querySelectorAll('[data-pladd]').forEach(btn => {
-      btn.onclick = () => openPlaylistModal(btn.dataset.pladd);
+    list.querySelectorAll('[data-fav]').forEach(btn => { btn.onclick = () => toggleFav(btn.dataset.fav); });
+    list.querySelectorAll('[data-pladd]').forEach(btn => { btn.onclick = () => openPlaylistModal(btn.dataset.pladd); });
+    list.querySelectorAll('[data-deloff]').forEach(btn => {
+      btn.onclick = () => {
+        if (bridge && bridge.deleteDownload) bridge.deleteDownload(btn.dataset.deloff);
+        loadDownloads();
+        renderSongs();
+        renderOnlineList();
+        renderCloudList();
+        updateNpDownloadBtn();
+        toast('Offline download delete ho gaya');
+      };
     });
   }
 
-  /* ===== Playback ===== */
-  function playSongById(id, openNow) {
-    const s = songs.find(x => x.id === id);
-    if (!s) return;
-    currentId = id;
-    if (bridge && bridge.play) bridge.play(id);
+  /* ===== Online Discovery (Audius Open Catalog) ===== */
+  function setOnlineStatus(text, mode) {
+    const dot = document.getElementById('onlineDot');
+    dot.className = 'status-dot' + (mode === 'off' ? ' off' : (mode === 'load' ? ' load' : ''));
+    document.getElementById('onlineStatusText').textContent = text;
+  }
 
-    recent = [id, ...recent.filter(x => x !== id)].slice(0, 30);
+  function renderGenres() {
+    const row = document.getElementById('genreRow');
+    row.innerHTML = GENRES.map(g =>
+      '<button class="preset-pill ' + (g === activeGenre ? 'on' : '') + '" data-genre="' + esc(g) + '">' + esc(g) + '</button>'
+    ).join('');
+    row.querySelectorAll('[data-genre]').forEach(b => {
+      b.onclick = () => {
+        activeGenre = b.dataset.genre;
+        document.getElementById('onlineSearchInput').value = '';
+        renderGenres();
+        fetchAudiusTrending();
+      };
+    });
+  }
+
+  function resolveAudiusHost(cb) {
+    if (audiusHost) { cb(audiusHost); return; }
+    if (bridge && bridge.isOnline && !bridge.isOnline()) {
+      setOnlineStatus('Internet off hai — Saved tab sunein', 'off');
+      cb('');
+      return;
+    }
+    setOnlineStatus('Connecting to Audius network...', 'load');
+    nativeGetJson('https://api.audius.co', res => {
+      if (res.ok && res.body) {
+        try {
+          const parsed = JSON.parse(res.body);
+          if (parsed && Array.isArray(parsed.data) && parsed.data.length > 0) {
+            audiusHost = String(parsed.data[0]).replace(/\/+$/, '');
+            cb(audiusHost);
+            return;
+          }
+        } catch (e) {}
+      }
+      audiusHost = AUDIUS_FALLBACK_HOSTS[audiusHostIndex % AUDIUS_FALLBACK_HOSTS.length];
+      audiusHostIndex++;
+      cb(audiusHost);
+    });
+  }
+
+  function normalizeAudiusTracks(data, host) {
+    if (!Array.isArray(data)) return [];
+    return data.filter(t => t && t.id && t.title).map(t => {
+      const artObj = t.artwork || {};
+      const art = artObj['480x480'] || artObj['150x150'] || artObj['1000x1000'] || '';
+      const userObj = t.user || {};
+      const isDl = Boolean(t.is_downloadable || t.downloadable);
+      const id = 'aud_' + String(t.id);
+      const streamUrl = host + '/v1/tracks/' + encodeURIComponent(t.id) + '/stream?app_name=' + APP_NAME;
+      const dlUrl = host + '/v1/tracks/' + encodeURIComponent(t.id) + '/download?app_name=' + APP_NAME;
+      return {
+        id: id,
+        rawId: String(t.id),
+        title: String(t.title),
+        artist: String(userObj.name || userObj.handle || 'Independent Artist'),
+        album: String(t.genre || 'Audius Open Catalog'),
+        duration: (Number(t.duration) || 0) * 1000,
+        fmt: 'MP3',
+        artUrl: art,
+        streamUrl: streamUrl,
+        downloadUrl: dlUrl,
+        downloadable: isDl,
+        source: 'online'
+      };
+    });
+  }
+
+  function fetchAudiusTrending(retryCount) {
+    retryCount = retryCount || 0;
+    document.getElementById('onlineListLabel').textContent = activeGenre === 'All' ? 'Trending Now' : ('Trending · ' + activeGenre);
+    resolveAudiusHost(host => {
+      if (!host) {
+        onlineTracks = [];
+        renderOnlineList('Internet connection on karke Refresh dabayein.');
+        return;
+      }
+      setOnlineStatus('Loading free tracks...', 'load');
+      let url = host + '/v1/tracks/trending?app_name=' + APP_NAME + '&limit=25';
+      if (activeGenre && activeGenre !== 'All') {
+        url += '&genre=' + encodeURIComponent(activeGenre);
+      }
+      nativeGetJson(url, res => {
+        if (res.ok && res.body) {
+          try {
+            const parsed = JSON.parse(res.body);
+            onlineTracks = normalizeAudiusTracks(parsed.data, host);
+            setOnlineStatus('Online · ' + onlineTracks.length + ' free tracks ready', 'ok');
+            renderOnlineList();
+            return;
+          } catch (e) {}
+        }
+        if (retryCount < 2) {
+          audiusHost = AUDIUS_FALLBACK_HOSTS[audiusHostIndex % AUDIUS_FALLBACK_HOSTS.length];
+          audiusHostIndex++;
+          fetchAudiusTrending(retryCount + 1);
+          return;
+        }
+        setOnlineStatus('Online server slow hai — Cloud MP3 ya retry try karein', 'off');
+        renderOnlineList('Server se tracks load nahi hue. Refresh dabakar dubara try karein.');
+      });
+    });
+  }
+
+  function searchAudius(query) {
+    const q = String(query || '').trim();
+    if (!q) { fetchAudiusTrending(); return; }
+    document.getElementById('onlineListLabel').textContent = 'Search: ' + q;
+    resolveAudiusHost(host => {
+      if (!host) { renderOnlineList('Internet off hai.'); return; }
+      setOnlineStatus('Searching "' + q + '"...', 'load');
+      const url = host + '/v1/tracks/search?query=' + encodeURIComponent(q) + '&app_name=' + APP_NAME + '&limit=25';
+      nativeGetJson(url, res => {
+        if (res.ok && res.body) {
+          try {
+            const parsed = JSON.parse(res.body);
+            onlineTracks = normalizeAudiusTracks(parsed.data, host);
+            setOnlineStatus('Found ' + onlineTracks.length + ' tracks', 'ok');
+            renderOnlineList(onlineTracks.length ? '' : 'Is naam ka koi free track nahi mila. Commercial film songs ke bajay remix/indie/artist naam try karein.');
+            return;
+          } catch (e) {}
+        }
+        setOnlineStatus('Search failed — Refresh try karein', 'off');
+        renderOnlineList('Search load nahi ho paya.');
+      });
+    });
+  }
+
+  function renderOnlineCardHtml(s, favSet) {
+    const saved = isDownloaded(s.id);
+    const pr = dlProgressMap[s.id];
+    const art = getTrackArt(s);
+    let dlBtn = '';
+    if (saved) {
+      dlBtn = '<button class="dl-btn saved" data-dl="' + esc(s.id) + '" title="Saved Offline">&#10003;</button>';
+    } else if (pr && (pr.status === 'downloading' || pr.status === 'queued')) {
+      dlBtn = '<button class="dl-btn busy" data-dl="' + esc(s.id) + '">' + (pr.pct > 0 ? pr.pct + '%' : '...') + '</button>';
+    } else if (s.downloadable) {
+      dlBtn = '<button class="dl-btn" data-dl="' + esc(s.id) + '" title="Download Offline">&#8595;</button>';
+    } else {
+      dlBtn = '<button class="dl-btn locked" data-dl="' + esc(s.id) + '" title="Stream Only">&#128274;</button>';
+    }
+    const badge = saved ? '<span class="badge-mini saved">Saved</span>'
+      : (s.downloadable ? '<span class="badge-mini">DL OK</span>' : '<span class="badge-mini stream">Stream</span>');
+    const progHtml = (pr && pr.status === 'downloading')
+      ? '<div class="dl-prog-wrap"><div class="dl-prog-bar" style="width:' + (pr.pct || 5) + '%"></div></div>' : '';
+
+    return (
+      '<div class="song-card glass ' + (s.id === currentId ? 'playing' : '') + '" data-id="' + esc(s.id) + '">' +
+        '<div class="art-box">' +
+          '<span>&#9835;</span>' +
+          (art ? '<img loading="lazy" src="' + esc(art) + '" alt="" onerror="this.style.display=\'none\'">' : '') +
+        '</div>' +
+        '<div class="s-meta">' +
+          '<div class="s-title">' + esc(s.title) + badge + '</div>' +
+          '<div class="s-sub">' + esc(s.artist) + (s.duration ? ' · ' + fmtTime(s.duration) : ' · Stream') + '</div>' +
+          progHtml +
+        '</div>' +
+        '<button class="icon-btn ' + (favSet.has(s.id) ? 'liked' : '') + '" data-fav="' + esc(s.id) + '">' + (favSet.has(s.id) ? '&#9829;' : '&#9825;') + '</button>' +
+        dlBtn +
+      '</div>'
+    );
+  }
+
+  function renderOnlineList(emptyMsg) {
+    const host = document.getElementById('onlineList');
+    if (!onlineTracks.length) {
+      host.innerHTML = '<div class="empty-msg glass">' + esc(emptyMsg || 'Loading online catalog...') + '</div>';
+      return;
+    }
+    const favSet = new Set(favs);
+    host.innerHTML = onlineTracks.map(s => renderOnlineCardHtml(s, favSet)).join('');
+    wireOnlineCards(host, onlineTracks);
+  }
+
+  function renderCloudList() {
+    const host = document.getElementById('cloudList');
+    if (!cloudTracks.length) {
+      host.innerHTML = '<div class="empty-msg glass">Abhi koi MP3 link ya Live Radio add nahi hai. Upar direct link ya JSON playlist paste karein.</div>';
+      return;
+    }
+    const favSet = new Set(favs);
+    host.innerHTML = cloudTracks.map(s => renderOnlineCardHtml(s, favSet)).join('');
+    wireOnlineCards(host, cloudTracks);
+  }
+
+  function wireOnlineCards(host, arr) {
+    host.querySelectorAll('.song-card').forEach(card => {
+      card.onclick = e => {
+        if (e.target.closest('[data-fav]') || e.target.closest('[data-dl]')) return;
+        const tr = arr.find(x => x.id === card.dataset.id);
+        if (tr) { activeQueue = arr.slice(); playTrack(tr, true); }
+      };
+    });
+    host.querySelectorAll('[data-fav]').forEach(b => { b.onclick = () => toggleFav(b.dataset.fav); });
+    host.querySelectorAll('[data-dl]').forEach(b => {
+      b.onclick = () => {
+        const tr = arr.find(x => x.id === b.dataset.dl);
+        if (tr) triggerDownload(tr);
+      };
+    });
+  }
+
+  function triggerDownload(tr) {
+    if (!tr) return;
+    if (tr.source === 'local') { toast('Yeh song pehle se phone me hai'); return; }
+    if (isDownloaded(tr.id)) {
+      toast('Already Saved Offline — Library > Saved me sunein');
+      return;
+    }
+    if (!tr.downloadable) {
+      toast('Is artist ne offline download band rakha hai — online free sunein');
+      return;
+    }
+    if (!bridge || !bridge.downloadTrack) { toast('Download bridge unavailable'); return; }
+    const url = tr.downloadUrl || tr.streamUrl;
+    if (!url) { toast('Download link missing'); return; }
+    const ok = bridge.downloadTrack(
+      tr.id, tr.title, tr.artist, tr.album || 'MS Offline',
+      Math.round(tr.duration || 0), url, tr.artUrl || ''
+    );
+    if (ok) {
+      dlProgressMap[tr.id] = { id: tr.id, status: 'downloading', pct: 1 };
+      toast('Downloading offline: ' + tr.title);
+      renderOnlineList();
+      renderCloudList();
+      updateNpDownloadBtn();
+    } else {
+      toast('Internet off hai ya download shuru nahi hua');
+    }
+  }
+
+  window.onDownloadDone = () => {
+    loadDownloads();
+    renderSongs();
+    renderOnlineList();
+    renderCloudList();
+    updateNpDownloadBtn();
+    toast('Offline save ho gaya! Zero data playback ready.');
+  };
+  window.onDownloadError = () => {
+    toast('Download failed — internet check karein');
+    renderOnlineList();
+    renderCloudList();
+    updateNpDownloadBtn();
+  };
+
+  /* ===== Playback ===== */
+  function playTrack(tr, openNow) {
+    if (!tr) return;
+    currentTrack = tr;
+    currentId = tr.id;
+
+    if (tr.source === 'download' || isDownloaded(tr.id)) {
+      if (bridge && bridge.playDownload) bridge.playDownload(tr.id);
+    } else if (tr.source === 'online' || tr.source === 'cloud') {
+      if (bridge && bridge.playUrl) bridge.playUrl(tr.streamUrl, tr.id);
+    } else {
+      if (bridge && bridge.play) bridge.play(tr.id);
+    }
+
+    recent = [tr.id, ...recent.filter(x => x !== tr.id)].slice(0, 30);
     saveJson(K.recent, recent);
 
-    document.getElementById('npTitle').textContent = s.title;
-    document.getElementById('npArtist').textContent = s.artist + ' · ' + (s.album || 'Local');
-    document.getElementById('npMeta').textContent = (s.fmt || 'AUDIO') + ' · NATIVE HI-FI';
-    document.getElementById('miniTitle').textContent = s.title;
-    document.getElementById('miniArtist').textContent = s.artist;
-    document.getElementById('heroKicker').textContent = 'Now Playing';
-    document.getElementById('heroTitle').textContent = s.title;
-    document.getElementById('heroDesc').textContent = s.artist + ' · ' + fmtTime(s.duration);
+    document.getElementById('npTitle').textContent = tr.title;
+    document.getElementById('npArtist').textContent = tr.artist + ' · ' + (tr.album || 'MS Player');
+    const srcTag = isDownloaded(tr.id) ? 'SAVED OFFLINE' : (tr.source === 'online' ? 'ONLINE · AUDIUS' : (tr.source === 'cloud' ? 'CLOUD STREAM' : (tr.fmt || 'LOCAL') + ' · HI-FI'));
+    document.getElementById('npMeta').textContent = srcTag;
+    document.getElementById('npBadge').textContent = (tr.source === 'online' || tr.source === 'cloud') && !isDownloaded(tr.id) ? 'Streaming' : 'Now Playing';
+    document.getElementById('miniTitle').textContent = tr.title;
+    document.getElementById('miniArtist').textContent = tr.artist;
+    document.getElementById('heroKicker').textContent = isDownloaded(tr.id) ? 'Offline Saved' : (tr.source === 'online' ? 'Streaming Online' : 'Now Playing');
+    document.getElementById('heroTitle').textContent = tr.title;
+    document.getElementById('heroDesc').textContent = tr.artist + (tr.duration ? ' · ' + fmtTime(tr.duration) : '');
 
+    const art = getTrackArt(tr);
     const npImg = document.getElementById('npArtImg');
     const npFb = document.getElementById('npArtFallback');
-    npFb.style.display = 'block';
-    npImg.style.display = 'block';
-    npImg.onload = () => { npFb.style.display = 'none'; };
-    npImg.src = artUrl(id);
-
     const mArt = document.getElementById('miniArt');
-    mArt.style.display = 'block';
-    mArt.src = artUrl(id);
+    if (art) {
+      npFb.style.display = 'block';
+      npImg.style.display = 'block';
+      npImg.onload = () => { npFb.style.display = 'none'; };
+      npImg.src = art;
+      mArt.style.display = 'block';
+      mArt.src = art;
+    } else {
+      npImg.style.display = 'none';
+      npFb.style.display = 'block';
+      mArt.style.display = 'none';
+    }
 
     updateFavButton();
+    updateNpDownloadBtn();
     renderSongs();
+    if (currentTab === 'online') { renderOnlineList(); renderCloudList(); }
     updateMini();
     if (openNow) switchTab('now');
   }
 
+  function updateNpDownloadBtn() {
+    const b = document.getElementById('btnNpDownload');
+    if (!currentTrack || currentTrack.source === 'local') {
+      b.textContent = 'Local';
+      b.style.opacity = '0.55';
+      return;
+    }
+    b.style.opacity = '1';
+    if (isDownloaded(currentTrack.id)) {
+      b.textContent = 'Saved';
+    } else if (dlProgressMap[currentTrack.id] && dlProgressMap[currentTrack.id].status === 'downloading') {
+      b.textContent = (dlProgressMap[currentTrack.id].pct || 0) + '%';
+    } else if (!currentTrack.downloadable) {
+      b.textContent = 'Stream';
+      b.style.opacity = '0.65';
+    } else {
+      b.textContent = 'Save';
+    }
+  }
+
   window.togglePlay = function() {
     if (!currentId) {
-      if (songs.length) playSongById(songs[0].id, false);
+      const q = getActiveQueue();
+      if (q.length) playTrack(q[0], false);
       return;
     }
     if (bridge && bridge.toggle) bridge.toggle();
   };
 
-  function getQueue() {
-    const filtered = getFilteredSongs();
-    return filtered.length ? filtered : songs;
+  function getActiveQueue() {
+    if (activeQueue && activeQueue.length) return activeQueue;
+    const f = getFilteredSongs();
+    if (f.length) return f;
+    return getAllOfflineTracks();
   }
 
   window.nextTrack = function() {
-    const q = getQueue();
+    const q = getActiveQueue();
     if (!q.length) return;
     if (shuffleOn && q.length > 1) {
       let r = q[Math.floor(Math.random() * q.length)];
       if (r.id === currentId) r = q[(q.indexOf(r) + 1) % q.length];
-      playSongById(r.id, false);
+      playTrack(r, false);
       return;
     }
     const i = q.findIndex(x => x.id === currentId);
-    playSongById(q[(i + 1 + q.length) % q.length].id, false);
+    playTrack(q[(i + 1 + q.length) % q.length], false);
   };
 
   function prevTrack() {
-    const q = getQueue();
+    const q = getActiveQueue();
     if (!q.length) return;
     const i = q.findIndex(x => x.id === currentId);
-    playSongById(q[(i - 1 + q.length) % q.length].id, false);
+    playTrack(q[(i - 1 + q.length) % q.length], false);
   }
 
   window.onTrackEnd = () => {
-    if (repeatMode === 2 && currentId) playSongById(currentId, false);
+    if (repeatMode === 2 && currentTrack) playTrack(currentTrack, false);
     else if (repeatMode === 1 || shuffleOn) window.nextTrack();
     else {
-      const q = getQueue();
+      const q = getActiveQueue();
       const i = q.findIndex(x => x.id === currentId);
-      if (i >= 0 && i < q.length - 1) playSongById(q[i + 1].id, false);
+      if (i >= 0 && i < q.length - 1) playTrack(q[i + 1], false);
     }
   };
-  window.onTrackError = () => toast('Track play nahi ho saka');
+  window.onTrackError = (msg) => toast(msg || 'Track play nahi ho saka — link/internet check karein');
   window.onMediaNext = window.nextTrack;
   window.onMediaPrev = prevTrack;
   window.onPermissionUpdated = loadSongs;
@@ -362,6 +763,7 @@
     saveJson(K.favs, favs);
     updateFavButton();
     renderSongs();
+    if (currentTab === 'online') { renderOnlineList(); renderCloudList(); }
   }
   function updateFavButton() {
     const b = document.getElementById('npFav');
@@ -390,17 +792,13 @@
       };
     });
 
-    const viz = document.getElementById('eqViz');
-    viz.innerHTML = Array.from({ length: 12 }, () => '<div class="eq-vbar"></div>').join('');
-    const npBars = document.getElementById('npBars');
-    npBars.innerHTML = Array.from({ length: 16 }, () => '<div class="viz-bar"></div>').join('');
-
+    document.getElementById('eqViz').innerHTML = Array.from({ length: 12 }, () => '<div class="eq-vbar"></div>').join('');
+    document.getElementById('npBars').innerHTML = Array.from({ length: 16 }, () => '<div class="viz-bar"></div>').join('');
     document.getElementById('bassSlider').value = eqState.bass;
     document.getElementById('bassVal').textContent = Math.round(eqState.bass / 10) + '%';
     document.getElementById('virtSlider').value = eqState.virt;
     document.getElementById('virtVal').textContent = Math.round(eqState.virt / 10) + '%';
     document.getElementById('eqToggle').textContent = eqState.enabled ? 'ON' : 'OFF';
-
     buildEqSliders();
     applyEqToNative();
   }
@@ -415,14 +813,11 @@
       return (
         '<div class="band-col">' +
           '<span class="band-db" id="db' + i + '">' + (val / 100).toFixed(0) + 'dB</span>' +
-          '<div class="v-slider-wrap">' +
-            '<input type="range" min="' + eqInfo.minMB + '" max="' + eqInfo.maxMB + '" value="' + val + '" data-band="' + i + '">' +
-          '</div>' +
+          '<div class="v-slider-wrap"><input type="range" min="' + eqInfo.minMB + '" max="' + eqInfo.maxMB + '" value="' + val + '" data-band="' + i + '"></div>' +
           '<span class="band-hz">' + lbl + '</span>' +
         '</div>'
       );
     }).join('');
-
     host.querySelectorAll('[data-band]').forEach(inp => {
       inp.oninput = () => {
         const i = Number(inp.dataset.band);
@@ -490,11 +885,16 @@
 
   /* ===== Navigation ===== */
   window.switchTab = function(t) {
+    if (t !== 'now') prevTab = t;
     currentTab = t;
-    const map = { lib: 'viewLib', now: 'viewNow', eq: 'viewEq', studio: 'viewStudio' };
+    const map = { lib: 'viewLib', online: 'viewOnline', now: 'viewNow', eq: 'viewEq', studio: 'viewStudio' };
     Object.keys(map).forEach(k => document.getElementById(map[k]).classList.toggle('active', k === t));
     document.querySelectorAll('.dock-btn').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
     updateMini();
+    if (t === 'online' && onlineSub === 'discover' && !onlineTracks.length) {
+      fetchAudiusTrending();
+    }
+    if (t === 'studio') loadDownloads();
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
   function updateMini() {
@@ -503,21 +903,91 @@
   window.handleBackPress = () => {
     const m = document.getElementById('plModal');
     if (m.classList.contains('open')) { m.classList.remove('open'); return 'handled'; }
+    if (currentTab === 'now') { window.switchTab(prevTab || 'lib'); return 'handled'; }
     if (currentTab !== 'lib') { window.switchTab('lib'); return 'handled'; }
     return 'exit';
   };
 
+  /* ===== Cloud MP3 / Live Radio / JSON Import ===== */
+  function addCloudTrack() {
+    const title = document.getElementById('cloudTitle').value.trim();
+    const artist = document.getElementById('cloudArtist').value.trim() || 'Online Stream';
+    const url = document.getElementById('cloudUrl').value.trim();
+    if (!title || !url || !/^https?:\/\//i.test(url)) {
+      toast('Sahi naam aur https:// MP3/Radio URL daalein');
+      return;
+    }
+    const id = 'cld_' + Date.now();
+    const isLikelyMp3 = /\.(mp3|m4a|wav|ogg|flac)(\?|$)/i.test(url);
+    cloudTracks.unshift({
+      id: id, title: title, artist: artist, album: isLikelyMp3 ? 'Cloud MP3' : 'Live Stream',
+      duration: 0, fmt: isLikelyMp3 ? 'MP3' : 'LIVE', artUrl: '',
+      streamUrl: url, downloadUrl: url, downloadable: isLikelyMp3, source: 'cloud'
+    });
+    saveJson(K.cloud, cloudTracks);
+    document.getElementById('cloudTitle').value = '';
+    document.getElementById('cloudArtist').value = '';
+    document.getElementById('cloudUrl').value = '';
+    renderCloudList();
+    toast('Link add ho gaya!');
+  }
+
+  function loadCloudJsonPlaylist() {
+    const url = document.getElementById('jsonUrlInput').value.trim();
+    if (!/^https?:\/\//i.test(url)) { toast('Valid https:// JSON URL daalein'); return; }
+    saveJson(K.jsonUrl, url);
+    toast('Playlist loading...');
+    nativeGetJson(url, res => {
+      if (!res.ok || !res.body) { toast('JSON playlist load nahi hui'); return; }
+      try {
+        const parsed = JSON.parse(res.body);
+        const list = Array.isArray(parsed) ? parsed : (parsed.tracks || parsed.data || []);
+        if (!Array.isArray(list) || !list.length) { toast('JSON me songs nahi mile'); return; }
+        let added = 0;
+        list.forEach((item, idx) => {
+          const su = String(item.url || item.streamUrl || '').trim();
+          if (!/^https?:\/\//i.test(su)) return;
+          const id = 'js_' + String(item.id || (Date.now() + '_' + idx));
+          if (cloudTracks.some(x => x.streamUrl === su)) return;
+          cloudTracks.push({
+            id: id,
+            title: String(item.title || ('Track ' + (idx + 1))),
+            artist: String(item.artist || 'Cloud Playlist'),
+            album: String(item.album || 'Cloud'),
+            duration: Number(item.duration || 0) * (Number(item.duration || 0) < 1000 ? 1000 : 1),
+            fmt: 'MP3',
+            artUrl: String(item.artwork || item.artUrl || ''),
+            streamUrl: su,
+            downloadUrl: String(item.downloadUrl || su),
+            downloadable: item.downloadable !== false,
+            source: 'cloud'
+          });
+          added++;
+        });
+        saveJson(K.cloud, cloudTracks);
+        renderCloudList();
+        toast(added + ' songs playlist se add hue!');
+      } catch (e) {
+        toast('Invalid JSON format');
+      }
+    });
+  }
+
   /* ===== Wire Events ===== */
   document.querySelectorAll('.dock-btn').forEach(b => b.onclick = () => window.switchTab(b.dataset.tab));
+  document.getElementById('npBackBtn').onclick = () => window.switchTab(prevTab || 'lib');
   document.getElementById('igBtnHeader').onclick = () => bridge && bridge.openInstagram && bridge.openInstagram();
   document.getElementById('btnIgCard').onclick = () => bridge && bridge.openInstagram && bridge.openInstagram();
-  document.getElementById('heroBtnEq').onclick = () => window.switchTab('eq');
+  document.getElementById('heroBtnOnline').onclick = () => window.switchTab('online');
   document.getElementById('btnGoEq').onclick = () => window.switchTab('eq');
+  document.getElementById('btnNpDownload').onclick = () => currentTrack && triggerDownload(currentTrack);
   document.getElementById('heroBtnPlay').onclick = () => {
-    if (!songs.length) return toast('Pehle audio songs add karein');
+    const all = getAllOfflineTracks();
+    if (!all.length) { window.switchTab('online'); toast('Online tab se gaane sunein ya save karein'); return; }
     shuffleOn = true;
     document.getElementById('btnShuffle').classList.add('on');
-    playSongById(songs[Math.floor(Math.random() * songs.length)].id, true);
+    activeQueue = all;
+    playTrack(all[Math.floor(Math.random() * all.length)], true);
   };
   document.getElementById('searchInput').oninput = renderSongs;
   document.getElementById('searchClear').onclick = () => {
@@ -526,13 +996,63 @@
   };
   document.getElementById('sortSelect').onchange = renderSongs;
 
-  document.querySelectorAll('.seg-btn').forEach(b => {
+  document.querySelectorAll('#segTabs .seg-btn').forEach(b => {
     b.onclick = () => {
       libSub = b.dataset.sub;
-      document.querySelectorAll('.seg-btn').forEach(x => x.classList.toggle('on', x === b));
+      document.querySelectorAll('#segTabs .seg-btn').forEach(x => x.classList.toggle('on', x === b));
+      loadDownloads();
       renderSongs();
     };
   });
+
+  document.querySelectorAll('#onlineSegTabs .seg-btn').forEach(b => {
+    b.onclick = () => {
+      onlineSub = b.dataset.osub;
+      document.querySelectorAll('#onlineSegTabs .seg-btn').forEach(x => x.classList.toggle('on', x === b));
+      document.getElementById('onlineDiscoverPane').style.display = onlineSub === 'discover' ? 'block' : 'none';
+      document.getElementById('onlineCloudPane').style.display = onlineSub === 'cloud' ? 'block' : 'none';
+      if (onlineSub === 'cloud') renderCloudList();
+    };
+  });
+
+  document.getElementById('btnRefreshOnline').onclick = () => {
+    audiusHost = '';
+    const q = document.getElementById('onlineSearchInput').value.trim();
+    if (q) searchAudius(q); else fetchAudiusTrending();
+  };
+  document.getElementById('onlineSearchBtn').onclick = () => searchAudius(document.getElementById('onlineSearchInput').value);
+  document.getElementById('onlineSearchInput').onkeydown = e => { if (e.key === 'Enter') searchAudius(e.target.value); };
+
+  document.getElementById('btnAddCloudTrack').onclick = addCloudTrack;
+  document.getElementById('btnImportJsonToggle').onclick = () => {
+    const c = document.getElementById('jsonImportCard');
+    c.style.display = c.style.display === 'none' ? 'block' : 'none';
+  };
+  document.getElementById('btnLoadJsonUrl').onclick = loadCloudJsonPlaylist;
+  document.getElementById('btnClearCloud').onclick = () => {
+    cloudTracks = [];
+    saveJson(K.cloud, cloudTracks);
+    renderCloudList();
+    toast('Online links clear ho gaye');
+  };
+
+  document.getElementById('btnOpenSaved').onclick = () => {
+    libSub = 'downloads';
+    document.querySelectorAll('#segTabs .seg-btn').forEach(x => x.classList.toggle('on', x.dataset.sub === 'downloads'));
+    loadDownloads();
+    renderSongs();
+    window.switchTab('lib');
+  };
+  document.getElementById('btnClearDownloads').onclick = () => {
+    if (bridge && bridge.clearAllDownloads) bridge.clearAllDownloads();
+    dlProgressMap = {};
+    loadDownloads();
+    renderSongs();
+    renderOnlineList();
+    renderCloudList();
+    updateNpDownloadBtn();
+    toast('All offline downloads cleared');
+  };
 
   document.getElementById('btnPlay').onclick = window.togglePlay;
   document.getElementById('btnNext').onclick = window.nextTrack;
@@ -586,8 +1106,8 @@
   };
 
   const seekBar = document.getElementById('seekBar');
-  seekBar.oninput = () => { seeking = true; document.getElementById('tCur').textContent = fmtTime(Number(seekBar.value)); };
-  seekBar.onchange = () => { bridge && bridge.seek && bridge.seek(Number(seekBar.value)); seeking = false; };
+  seekBar.oninput = () => { seeking = true; if (!isLive) document.getElementById('tCur').textContent = fmtTime(Number(seekBar.value)); };
+  seekBar.onchange = () => { if (!isLive && bridge && bridge.seek) bridge.seek(Number(seekBar.value)); seeking = false; };
 
   document.getElementById('eqToggle').onclick = () => {
     eqState.enabled = !eqState.enabled;
@@ -617,8 +1137,7 @@
     c.onclick = () => {
       prefs.theme = c.dataset.theme;
       prefs.primary = ''; prefs.secondary = ''; prefs.glow = '';
-      if (prefs.theme === 'midnight' || prefs.theme === 'gold') prefs.alpha = 12;
-      else prefs.alpha = 48;
+      prefs.alpha = (prefs.theme === 'midnight' || prefs.theme === 'gold') ? 12 : 48;
       applyPrefs();
     };
   });
@@ -634,24 +1153,59 @@
   document.getElementById('btnRescan').onclick = () => { loadSongs(); toast('Library Rescanned'); };
   document.getElementById('btnResetTheme').onclick = () => { prefs = Object.assign({}, DEFAULT_PREFS); applyPrefs(); toast('Default Look Restored'); };
 
-  /* ===== Live State & GPU-scaleY Visualizer Loop (paused when backgrounded) ===== */
+  /* ===== Live State, Buffer, Downloads & Visualizer Loop ===== */
+  let dlPollTick = 0;
   setInterval(() => {
     if (document.hidden) return;
     if (bridge && bridge.getState) {
       try {
         const st = JSON.parse(bridge.getState());
         isPlaying = !!st.playing;
-        document.getElementById('btnPlay').innerHTML = isPlaying ? '&#10074;&#10074;' : '&#9654;';
-        document.getElementById('miniPlay').innerHTML = isPlaying ? '&#10074;&#10074;' : '&#9654;';
+        isBuffering = !!st.buffering;
+        isLive = !!st.live;
+        document.getElementById('btnPlay').innerHTML = isBuffering ? '&#8230;' : (isPlaying ? '&#10074;&#10074;' : '&#9654;');
+        document.getElementById('miniPlay').innerHTML = isBuffering ? '&#8230;' : (isPlaying ? '&#10074;&#10074;' : '&#9654;');
         document.getElementById('npArtFrame').classList.toggle('active-glow', isPlaying);
-        if (!seeking && st.dur > 0) {
-          seekBar.max = st.dur;
-          seekBar.value = st.pos;
-          document.getElementById('tCur').textContent = fmtTime(st.pos);
-          document.getElementById('tDur').textContent = fmtTime(st.dur);
+
+        const bufLine = document.getElementById('bufLine');
+        bufLine.style.display = st.online ? 'block' : 'none';
+        if (st.online) document.getElementById('bufFill').style.width = Math.max(0, Math.min(100, st.bufPct || 0)) + '%';
+
+        if (isLive) {
+          document.getElementById('tCur').innerHTML = '<span class="live-pill">LIVE</span>';
+          document.getElementById('tDur').textContent = fmtTime(st.pos);
+          seekBar.disabled = true;
+        } else {
+          seekBar.disabled = false;
+          if (!seeking && st.dur > 0) {
+            seekBar.max = st.dur;
+            seekBar.value = st.pos;
+            document.getElementById('tCur').textContent = fmtTime(st.pos);
+            document.getElementById('tDur').textContent = fmtTime(st.dur);
+          }
         }
       } catch (e) {}
     }
+
+    dlPollTick++;
+    if (dlPollTick % 3 === 0 && bridge && bridge.getDownloadsProgress) {
+      try {
+        const list = JSON.parse(bridge.getDownloadsProgress() || '[]');
+        let anyActive = false;
+        dlProgressMap = {};
+        list.forEach(p => {
+          dlProgressMap[p.id] = p;
+          if (p.status === 'downloading' || p.status === 'queued') anyActive = true;
+        });
+        if (anyActive) {
+          updateNpDownloadBtn();
+          if (currentTab === 'online') {
+            if (onlineSub === 'discover') renderOnlineList(); else renderCloudList();
+          }
+        }
+      } catch (e) {}
+    }
+
     if (currentTab === 'now') {
       document.querySelectorAll('#npBars .viz-bar').forEach(b => {
         const sc = isPlaying ? (0.25 + Math.random() * 0.75) : 0.18;
@@ -666,8 +1220,12 @@
     }
   }, 280);
 
+  const savedJsonUrl = readJson(K.jsonUrl, '');
+  if (savedJsonUrl) document.getElementById('jsonUrlInput').value = savedJsonUrl;
+
   applyPrefs();
   initEq();
+  renderGenres();
   loadSongs();
   runSplash();
 })();
