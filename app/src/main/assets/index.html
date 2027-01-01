@@ -365,5 +365,28 @@
 
   <script src="./app.js"></script>
 <script>(function(){function hideSp(){try{var el=document.getElementById("splash")||document.querySelector(".splash,[id*="splash"],[class*="splash"]");if(el){el.style.opacity="0";el.style.pointerEvents="none";el.style.display="none";}}catch(e){}}setTimeout(hideSp,1500);window.addEventListener("load",function(){setTimeout(hideSp,300);});})();</script>
+<script id="ms_force_open">(function(){
+  function hideSplash(){
+    try{
+      var nodes = document.querySelectorAll('#splash,.splash,[id*="splash"],[class*="splash"],[id*="preloader"],[class*="preloader"]');
+      for(var i=0;i<nodes.length;i++){
+        var el = nodes[i];
+        el.style.setProperty('opacity','0','important');
+        el.style.setProperty('visibility','hidden','important');
+        el.style.setProperty('display','none','important');
+        el.style.setProperty('pointer-events','none','important');
+      }
+      var pct = document.querySelectorAll('*');
+      for(var j=0;j<pct.length;j++){
+        var t = (pct[j].textContent || '').trim();
+        if(t === '0%' && pct[j].children.length === 0){ pct[j].textContent = '100%'; }
+      }
+    }catch(e){}
+  }
+  document.addEventListener('DOMContentLoaded', function(){ setTimeout(hideSplash, 500); });
+  window.addEventListener('load', function(){ setTimeout(hideSplash, 200); });
+  setInterval(hideSplash, 1200);
+  setTimeout(function(){ clearInterval(this); }, 10000);
+})();</script>
 </body>
 </html>
