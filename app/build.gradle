@@ -1,0 +1,16 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.mdsahil.msplayerv6'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.mdsahil.msplayerv6'
+        minSdk 23
+        targetSdk 35
+        versionCode 6
+        versionName '6.0'
+    }
+}
