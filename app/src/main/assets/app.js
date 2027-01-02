@@ -1376,3 +1376,65 @@
     return base.slice().sort(function(a, b){ return rankTrack(a) - rankTrack(b); });
   };
 })();
+
+
+/* MS_MULTI_FULL_SOURCES_INDIA_FIRST */
+(function(){
+  if (typeof window === 'undefined') return;
+  var SLOW_RE = /(slowed|reverb|lofi|lo-fi|chill|ambient|nightcore)/i;
+  var IND_RE  = /(hindi|bollywood|india|indian|arijit|pritam|shreya|jubin|punjabi|desi|sufi|kesariya|tum hi ho|heeriye|chaleya)/i;
+  function isPreview(t){
+    if (!t) return false;
+    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
+    var p = String(t.provider || t.source || '').toLowerCase();
+    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || p.indexOf('itunes') !== -1;
+  }
+  function score(t){
+    if (!t) return 999;
+    var txt = [t.title, t.artist, t.album, t.genre, t.tag].filter(Boolean).join(' ');
+    var prev = isPreview(t);
+    var ind = IND_RE.test(txt);
+    var slow = SLOW_RE.test(txt);
+    if (!prev && ind && slow) return 0;
+    if (!prev && slow) return 1;
+    if (!prev && ind) return 2;
+    if (!prev) return 3;
+    return 9;
+  }
+  window.__msMergeFullSources = function(arr){
+    if (!Array.isArray(arr)) return arr;
+    var full = arr.filter(function(t){ return !isPreview(t); });
+    var base = full.length ? full : arr.slice();
+    return base.slice().sort(function(a, b){ return score(a) - score(b); });
+  };
+  function fetchArchiveSlowed(){
+    if (window.__msArchiveLoaded || typeof fetch !== 'function') return;
+    window.__msArchiveLoaded = true;
+    var q = encodeURIComponent('(hindi OR bollywood OR indian OR lofi) AND (slowed OR reverb OR remix) AND mediatype:audio');
+    var url = 'https://archive.org/advancedsearch.php?q=' + q + '&fl[]=identifier,title,creator&rows=25&page=1&output=json';
+    fetch(url, { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var docs = (j && j.response && Array.isArray(j.response.docs)) ? j.response.docs : [];
+        if (!docs.length || typeof onlineTracks === 'undefined' || !Array.isArray(onlineTracks)) return;
+        var extra = docs.map(function(d){
+          var id = String(d.identifier || '');
+          return {
+            id: 'ia_' + id,
+            title: String(d.title || id || 'Slowed Track'),
+            artist: String(d.creator || 'Archive Full Audio'),
+            album: 'India Slowed Reverb',
+            provider: 'archive',
+            source: 'online',
+            url: 'https://archive.org/download/' + encodeURIComponent(id) + '/' + encodeURIComponent(id) + '.mp3'
+          };
+        });
+        var seen = new Set(onlineTracks.map(function(t){ return t && t.id; }));
+        extra.forEach(function(t){ if (t.id && !seen.has(t.id)) onlineTracks.unshift(t); });
+        onlineTracks = window.__msMergeFullSources(onlineTracks);
+        if (typeof renderOnline === 'function') { try { renderOnline(); } catch(_){} }
+      })
+      .catch(function(){});
+  }
+  document.addEventListener('DOMContentLoaded', function(){ setTimeout(fetchArchiveSlowed, 1200); });
+})();
