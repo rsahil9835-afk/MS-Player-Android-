@@ -1315,3 +1315,32 @@
     return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || (p.indexOf('itunes') !== -1 && (!t.duration || Number(t.duration) <= 35000));
   };
 })();
+
+
+/* MS_INDIA_FIRST_FULL_ORDER */
+(function(){
+  if (typeof window === 'undefined') return;
+  var IND_RE = /(hindi|bollywood|india|indian|arijit|pritam|shreya|neha|jubin|badshah|honey|diljit|sidhu|punjabi|desi|lofi|remix|sufi|tamil|telugu|bhojpuri|kesariya|tum hi ho|heeriye|chaleya|channa)/i;
+  function isPreview(t){
+    if (!t) return false;
+    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
+    var p = String(t.provider || t.source || '').toLowerCase();
+    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || p.indexOf('itunes') !== -1;
+  }
+  function scoreTrack(t){
+    if (!t) return 999;
+    var txt = [t.title, t.artist, t.album, t.genre, t.tag].filter(Boolean).join(' ');
+    var isInd = IND_RE.test(txt);
+    var prev = isPreview(t);
+    if (isInd && !prev) return 0;
+    if (!prev) return 1;
+    if (isInd) return 2;
+    return 3;
+  }
+  window.__msIndiaFirst = function(arr){
+    if (!Array.isArray(arr)) return arr;
+    var fullOnly = arr.filter(function(t){ return !isPreview(t); });
+    var base = fullOnly.length ? fullOnly : arr.slice();
+    return base.slice().sort(function(a, b){ return scoreTrack(a) - scoreTrack(b); });
+  };
+})();
