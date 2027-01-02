@@ -1283,3 +1283,23 @@
 
 /* MS_FULL_TRACK_PREFER */
 (function(){if(typeof window!=="undefined")window.__MS_PREFER_FULL_AUDIO=true;})();
+
+
+/* MS_SKIP_30S_PREVIEWS */
+(function(){
+  if (typeof window === 'undefined') return;
+  function isPreviewTrack(t){
+    if (!t) return false;
+    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
+    var dur = Number(t.duration || t.durationMs || 0);
+    var prov = String(t.provider || t.source || '').toLowerCase();
+    if (u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1) return true;
+    if (prov.indexOf('itunes') !== -1 && dur > 0 && dur <= 35000) return true;
+    return false;
+  }
+  window.__msFilterFullTracks = function(list){
+    if (!Array.isArray(list)) return list;
+    var full = list.filter(function(t){ return !isPreviewTrack(t); });
+    return full.length ? full : list;
+  };
+})();
