@@ -84,7 +84,7 @@
   let playlists = readJson(K.lists, { 'Favorites Mix': [] });
   let prefs = Object.assign({}, DEFAULT_PREFS, readJson(K.prefs, {}));
   let eqState = readJson(K.eq, {
-    enabled: true, preset: 'Flat', bands: [0, 0, 0, 0, 0], bass: 220, virt: 180
+    enabled: false, preset: 'Flat', bands: [0, 0, 0, 0, 0], bass: 220, virt: 180
   });
   let eqInfo = { bands: 5, minMB: -1500, maxMB: 1500, freqs: [60, 230, 910, 3600, 14000] };
 
@@ -463,7 +463,7 @@
 
     function renderMergedTrending() {
       done++;
-      onlineTracks = indiaTracks.concat(audiusList);
+      onlineTracks = audiusList.concat(indiaTracks);
       if (onlineTracks.length > 0) {
         setOnlineStatus('India First · ' + onlineTracks.length + ' tracks ready', 'ok');
         renderOnlineList();
@@ -510,7 +510,7 @@
       artUrl: String(t.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
       source: 'online',
       provider: 'itunes'
-    }));
+    , isPreview30s: true}));
   }
 
   function searchAudius(query) {
@@ -525,7 +525,7 @@
 
     function finishOne() {
       doneCount++;
-      const combined = itunesResults.concat(audiusResults);
+      const combined = audiusResults.concat(itunesResults);
       onlineTracks = combined;
       if (doneCount < 2) {
         if (combined.length > 0) {
@@ -1279,162 +1279,4 @@
   renderGenres();
   loadSongs();
   runSplash();
-})();
-
-/* MS_FULL_TRACK_PREFER */
-(function(){if(typeof window!=="undefined")window.__MS_PREFER_FULL_AUDIO=true;})();
-
-
-/* MS_SKIP_30S_PREVIEWS */
-(function(){
-  if (typeof window === 'undefined') return;
-  function isPreviewTrack(t){
-    if (!t) return false;
-    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
-    var dur = Number(t.duration || t.durationMs || 0);
-    var prov = String(t.provider || t.source || '').toLowerCase();
-    if (u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1) return true;
-    if (prov.indexOf('itunes') !== -1 && dur > 0 && dur <= 35000) return true;
-    return false;
-  }
-  window.__msFilterFullTracks = function(list){
-    if (!Array.isArray(list)) return list;
-    var full = list.filter(function(t){ return !isPreviewTrack(t); });
-    return full.length ? full : list;
-  };
-})();
-
-
-/* MS_FORCE_FULL_STREAM_HOOK */
-(function(){
-  if (typeof window === 'undefined') return;
-  window.__msIs30sPreview = function(t){
-    if (!t) return false;
-    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
-    var p = String(t.provider || t.source || '').toLowerCase();
-    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || (p.indexOf('itunes') !== -1 && (!t.duration || Number(t.duration) <= 35000));
-  };
-})();
-
-
-/* MS_INDIA_FIRST_FULL_ORDER */
-(function(){
-  if (typeof window === 'undefined') return;
-  var IND_RE = /(hindi|bollywood|india|indian|arijit|pritam|shreya|neha|jubin|badshah|honey|diljit|sidhu|punjabi|desi|lofi|remix|sufi|tamil|telugu|bhojpuri|kesariya|tum hi ho|heeriye|chaleya|channa)/i;
-  function isPreview(t){
-    if (!t) return false;
-    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
-    var p = String(t.provider || t.source || '').toLowerCase();
-    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || p.indexOf('itunes') !== -1;
-  }
-  function scoreTrack(t){
-    if (!t) return 999;
-    var txt = [t.title, t.artist, t.album, t.genre, t.tag].filter(Boolean).join(' ');
-    var isInd = IND_RE.test(txt);
-    var prev = isPreview(t);
-    if (isInd && !prev) return 0;
-    if (!prev) return 1;
-    if (isInd) return 2;
-    return 3;
-  }
-  window.__msIndiaFirst = function(arr){
-    if (!Array.isArray(arr)) return arr;
-    var fullOnly = arr.filter(function(t){ return !isPreview(t); });
-    var base = fullOnly.length ? fullOnly : arr.slice();
-    return base.slice().sort(function(a, b){ return scoreTrack(a) - scoreTrack(b); });
-  };
-})();
-
-
-/* MS_SLOWED_REVERB_INDIA_FIRST */
-(function(){
-  if (typeof window === 'undefined') return;
-  var RE_SLOW = /(slowed|reverb|lofi|lo-fi|ambient|chill|nightcore)/i;
-  var RE_IND  = /(hindi|bollywood|india|indian|arijit|pritam|shreya|jubin|punjabi|desi|sufi|kesariya|tum hi ho|heeriye|chaleya)/i;
-  function isPreview(t){
-    if (!t) return false;
-    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
-    var p = String(t.provider || t.source || '').toLowerCase();
-    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || p.indexOf('itunes') !== -1;
-  }
-  function rankTrack(t){
-    if (!t) return 999;
-    var txt = [t.title, t.artist, t.album, t.genre, t.tag].filter(Boolean).join(' ');
-    var prev = isPreview(t);
-    var ind = RE_IND.test(txt);
-    var slow = RE_SLOW.test(txt);
-    if (!prev && ind && slow) return 0;
-    if (!prev && slow) return 1;
-    if (!prev && ind) return 2;
-    if (!prev) return 3;
-    return 9;
-  }
-  window.__msSlowedIndiaFirst = function(arr){
-    if (!Array.isArray(arr)) return arr;
-    var full = arr.filter(function(t){ return !isPreview(t); });
-    var base = full.length ? full : arr.slice();
-    return base.slice().sort(function(a, b){ return rankTrack(a) - rankTrack(b); });
-  };
-})();
-
-
-/* MS_MULTI_FULL_SOURCES_INDIA_FIRST */
-(function(){
-  if (typeof window === 'undefined') return;
-  var SLOW_RE = /(slowed|reverb|lofi|lo-fi|chill|ambient|nightcore)/i;
-  var IND_RE  = /(hindi|bollywood|india|indian|arijit|pritam|shreya|jubin|punjabi|desi|sufi|kesariya|tum hi ho|heeriye|chaleya)/i;
-  function isPreview(t){
-    if (!t) return false;
-    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
-    var p = String(t.provider || t.source || '').toLowerCase();
-    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || p.indexOf('itunes') !== -1;
-  }
-  function score(t){
-    if (!t) return 999;
-    var txt = [t.title, t.artist, t.album, t.genre, t.tag].filter(Boolean).join(' ');
-    var prev = isPreview(t);
-    var ind = IND_RE.test(txt);
-    var slow = SLOW_RE.test(txt);
-    if (!prev && ind && slow) return 0;
-    if (!prev && slow) return 1;
-    if (!prev && ind) return 2;
-    if (!prev) return 3;
-    return 9;
-  }
-  window.__msMergeFullSources = function(arr){
-    if (!Array.isArray(arr)) return arr;
-    var full = arr.filter(function(t){ return !isPreview(t); });
-    var base = full.length ? full : arr.slice();
-    return base.slice().sort(function(a, b){ return score(a) - score(b); });
-  };
-  function fetchArchiveSlowed(){
-    if (window.__msArchiveLoaded || typeof fetch !== 'function') return;
-    window.__msArchiveLoaded = true;
-    var q = encodeURIComponent('(hindi OR bollywood OR indian OR lofi) AND (slowed OR reverb OR remix) AND mediatype:audio');
-    var url = 'https://archive.org/advancedsearch.php?q=' + q + '&fl[]=identifier,title,creator&rows=25&page=1&output=json';
-    fetch(url, { cache: 'no-store' })
-      .then(function(r){ return r.json(); })
-      .then(function(j){
-        var docs = (j && j.response && Array.isArray(j.response.docs)) ? j.response.docs : [];
-        if (!docs.length || typeof onlineTracks === 'undefined' || !Array.isArray(onlineTracks)) return;
-        var extra = docs.map(function(d){
-          var id = String(d.identifier || '');
-          return {
-            id: 'ia_' + id,
-            title: String(d.title || id || 'Slowed Track'),
-            artist: String(d.creator || 'Archive Full Audio'),
-            album: 'India Slowed Reverb',
-            provider: 'archive',
-            source: 'online',
-            url: 'https://archive.org/download/' + encodeURIComponent(id) + '/' + encodeURIComponent(id) + '.mp3'
-          };
-        });
-        var seen = new Set(onlineTracks.map(function(t){ return t && t.id; }));
-        extra.forEach(function(t){ if (t.id && !seen.has(t.id)) onlineTracks.unshift(t); });
-        onlineTracks = window.__msMergeFullSources(onlineTracks);
-        if (typeof renderOnline === 'function') { try { renderOnline(); } catch(_){} }
-      })
-      .catch(function(){});
-  }
-  document.addEventListener('DOMContentLoaded', function(){ setTimeout(fetchArchiveSlowed, 1200); });
 })();
