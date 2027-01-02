@@ -701,7 +701,7 @@
 
     document.getElementById('npTitle').textContent = tr.title;
     document.getElementById('npArtist').textContent = tr.artist + ' · ' + (tr.album || 'MS Player');
-    const srcTag = isDownloaded(tr.id) ? 'SAVED OFFLINE' : (tr.source === 'online' ? 'ONLINE · AUDIUS' : (tr.source === 'cloud' ? 'CLOUD STREAM' : (tr.fmt || 'LOCAL') + ' · HI-FI'));
+    const srcTag = isDownloaded(tr.id) ? 'SAVED OFFLINE' : (tr.source === 'online' ? 'ONLINE · STREAM' : (tr.source === 'cloud' ? 'CLOUD STREAM' : (tr.fmt || 'LOCAL') + ' · HI-FI'));
     document.getElementById('npMeta').textContent = srcTag;
     document.getElementById('npBadge').textContent = (tr.source === 'online' || tr.source === 'cloud') && !isDownloaded(tr.id) ? 'Streaming' : 'Now Playing';
     document.getElementById('miniTitle').textContent = tr.title;
@@ -1280,3 +1280,6 @@
   loadSongs();
   runSplash();
 })();
+
+/* MS_FULL_TRACK_PREFER */
+(function(){if(typeof window!=="undefined")window.__MS_PREFER_FULL_AUDIO=true;})();
