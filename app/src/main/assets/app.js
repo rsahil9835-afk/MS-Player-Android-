@@ -701,7 +701,7 @@
 
     document.getElementById('npTitle').textContent = tr.title;
     document.getElementById('npArtist').textContent = tr.artist + ' · ' + (tr.album || 'MS Player');
-    const srcTag = isDownloaded(tr.id) ? 'SAVED OFFLINE' : (tr.source === 'online' ? 'ONLINE · STREAM' : (tr.source === 'cloud' ? 'CLOUD STREAM' : (tr.fmt || 'LOCAL') + ' · HI-FI'));
+    const srcTag = isDownloaded(tr.id) ? 'SAVED OFFLINE' : (tr.source === 'online' ? 'ONLINE · AUDIUS' : (tr.source === 'cloud' ? 'CLOUD STREAM' : (tr.fmt || 'LOCAL') + ' · HI-FI'));
     document.getElementById('npMeta').textContent = srcTag;
     document.getElementById('npBadge').textContent = (tr.source === 'online' || tr.source === 'cloud') && !isDownloaded(tr.id) ? 'Streaming' : 'Now Playing';
     document.getElementById('miniTitle').textContent = tr.title;
@@ -1301,5 +1301,17 @@
     if (!Array.isArray(list)) return list;
     var full = list.filter(function(t){ return !isPreviewTrack(t); });
     return full.length ? full : list;
+  };
+})();
+
+
+/* MS_FORCE_FULL_STREAM_HOOK */
+(function(){
+  if (typeof window === 'undefined') return;
+  window.__msIs30sPreview = function(t){
+    if (!t) return false;
+    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
+    var p = String(t.provider || t.source || '').toLowerCase();
+    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || (p.indexOf('itunes') !== -1 && (!t.duration || Number(t.duration) <= 35000));
   };
 })();
