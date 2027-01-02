@@ -1344,3 +1344,35 @@
     return base.slice().sort(function(a, b){ return scoreTrack(a) - scoreTrack(b); });
   };
 })();
+
+
+/* MS_SLOWED_REVERB_INDIA_FIRST */
+(function(){
+  if (typeof window === 'undefined') return;
+  var RE_SLOW = /(slowed|reverb|lofi|lo-fi|ambient|chill|nightcore)/i;
+  var RE_IND  = /(hindi|bollywood|india|indian|arijit|pritam|shreya|jubin|punjabi|desi|sufi|kesariya|tum hi ho|heeriye|chaleya)/i;
+  function isPreview(t){
+    if (!t) return false;
+    var u = String(t.url || t.streamUrl || t.previewUrl || t.audio || '').toLowerCase();
+    var p = String(t.provider || t.source || '').toLowerCase();
+    return u.indexOf('mzstatic.com') !== -1 || u.indexOf('itunes.apple.com') !== -1 || p.indexOf('itunes') !== -1;
+  }
+  function rankTrack(t){
+    if (!t) return 999;
+    var txt = [t.title, t.artist, t.album, t.genre, t.tag].filter(Boolean).join(' ');
+    var prev = isPreview(t);
+    var ind = RE_IND.test(txt);
+    var slow = RE_SLOW.test(txt);
+    if (!prev && ind && slow) return 0;
+    if (!prev && slow) return 1;
+    if (!prev && ind) return 2;
+    if (!prev) return 3;
+    return 9;
+  }
+  window.__msSlowedIndiaFirst = function(arr){
+    if (!Array.isArray(arr)) return arr;
+    var full = arr.filter(function(t){ return !isPreview(t); });
+    var base = full.length ? full : arr.slice();
+    return base.slice().sort(function(a, b){ return rankTrack(a) - rankTrack(b); });
+  };
+})();
